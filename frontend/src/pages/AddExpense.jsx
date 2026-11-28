@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Tesseract from 'tesseract.js';
 import { Scan, Loader2, Lock, Unlock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useWorkspace } from '../context/WorkspaceContext';
 import { getCurrencySymbol } from '../utils/currency';
 import { useVault } from '../context/VaultContext';
 import { encryptNote } from '../services/encryption';
@@ -13,6 +14,7 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 1. Added 'transactionToEdit' to props
 const AddExpense = ({ isOpen, onClose, onSuccess, transactionToEdit }) => {
+  const { isCorporate } = useWorkspace();
   const [formData, setFormData] = useState({
     amount: '',
     category: 'food',
@@ -61,15 +63,20 @@ const AddExpense = ({ isOpen, onClose, onSuccess, transactionToEdit }) => {
   }, [transactionToEdit, isOpen]);
 
   const expenseCategories = [
-    { value: 'food', label: 'Food & Dining' },
-    { value: 'transport', label: 'Transportation' },
+    { value: 'food', label: isCorporate ? 'Food & Dining' : 'Campus Food & Dining' },
+    { value: 'transport', label: isCorporate ? 'Commute & Transportation' : 'Campus Transportation' },
     { value: 'shopping', label: 'Shopping' },
     { value: 'entertainment', label: 'Entertainment' },
-    { value: 'education', label: 'Education' },
+    { value: 'education', label: isCorporate ? 'Professional Learning' : 'Books & Education' },
     { value: 'healthcare', label: 'Health & Fitness' },
-    { value: 'housing', label: 'Housing' },
+    { value: 'housing', label: isCorporate ? 'Rent & Housing' : 'Hostel / Housing' },
     { value: 'other', label: 'Other' }
   ];
+
+  if (isCorporate) {
+    const order = ['housing', 'transport', 'food', 'healthcare', 'education', 'shopping', 'entertainment', 'other'];
+    expenseCategories.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
+  }
 
   const moodOptions = [
     { value: 'happy', label: 'Happy / Excited' },
