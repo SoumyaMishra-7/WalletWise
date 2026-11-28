@@ -777,7 +777,6 @@ const Dashboard = () => {
     { id: "budget", title: "Monthly Budget", description: "Allocate funds and monitor your monthly plan.", icon: FaChartLine, iconTone: "orange", eyebrow: "Financial planning", onClick: () => setShowSetBudgetModal(true) },
     { id: "subscriptions", title: "Bills & Subscriptions", description: "Review recurring commitments and upcoming payments.", icon: FaCalendarAlt, iconTone: "teal", eyebrow: "Commitments", onClick: () => navigate("/subscriptions") },
     { id: "reports", title: "Financial Reports", description: "Review spending patterns and monthly performance.", icon: FaChartBar, iconTone: "teal", eyebrow: "Analysis", onClick: () => navigate("/reports") },
-    { id: "simulator", title: "Investment Simulator", description: "Practice virtual investing without risking real funds.", icon: FaChartLine, iconTone: "green", eyebrow: "Build knowledge", onClick: () => navigate("/simulator") },
     { id: "wallets", title: "Shared Wallets", description: "Manage shared expenses with your household or colleagues.", icon: FaWallet, iconTone: "blue", eyebrow: "Collaboration", onClick: () => navigate("/wallets") },
     { id: "goals", title: "Savings Goals", description: "Plan emergency funds and longer-term milestones.", icon: FaBullseye, iconTone: "purple", eyebrow: "Future planning", onClick: handleOpenGoals },
   ] : [
