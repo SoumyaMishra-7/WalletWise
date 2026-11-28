@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useWorkspace } from '../context/WorkspaceContext';
 import { useAuth } from '../context/AuthContext';
 import { getCurrencySymbol } from '../utils/currency';
 import { useVault } from '../context/VaultContext';
@@ -9,9 +10,11 @@ import { Lock, Unlock } from 'lucide-react';
 import './AddExpense.css'; // Reusing the clean CSS
 
 const AddIncome = ({ isOpen, onClose, onSuccess }) => {
+  const { isCorporate } = useWorkspace();
+  const defaultCategory = isCorporate ? 'salary' : 'pocket_money';
   const [formData, setFormData] = useState({
     amount: '',
-    category: 'pocket_money',
+    category: defaultCategory,
     date: new Date().toISOString().split('T')[0],
     description: '',
     sourceNature: 'earned' // New behavioral component
@@ -27,14 +30,23 @@ const AddIncome = ({ isOpen, onClose, onSuccess }) => {
   const { user } = useAuth();
   const currencySymbol = getCurrencySymbol(user?.currency);
 
+  useEffect(() => {
+    if (isOpen) setFormData(prev => ({ ...prev, category: defaultCategory }));
+  }, [isOpen, defaultCategory]);
+
   const incomeCategories = [
     { value: 'pocket_money', label: 'Pocket Money' },
-    { value: 'salary', label: 'Salary / Internship' },
+    { value: 'salary', label: isCorporate ? 'Salary / Bonus' : 'Internship / Salary' },
     { value: 'freelance', label: 'Freelancing' },
     { value: 'gift', label: 'Gift / Windfall' },
     { value: 'investment', label: 'Investments' },
     { value: 'other', label: 'Other' }
   ];
+
+  if (isCorporate) {
+    const order = ['salary', 'freelance', 'investment', 'gift', 'other', 'pocket_money'];
+    incomeCategories.sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
+  }
 
   // Behavioral Trace: How the user perceives this money
   const sourceNatureOptions = [
@@ -94,7 +106,7 @@ const AddIncome = ({ isOpen, onClose, onSuccess }) => {
 
       setFormData({
         amount: '',
-        category: 'pocket_money',
+        category: defaultCategory,
         date: new Date().toISOString().split('T')[0],
         description: '',
         sourceNature: 'earned'
@@ -118,7 +130,7 @@ const AddIncome = ({ isOpen, onClose, onSuccess }) => {
     <div className="expense-modal-overlay">
       <div className="expense-modal-content">
         <div className="expense-modal-header" style={{ background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)' }}>
-          <h2 style={{ color: '#166534' }}>Add Income</h2>
+          <h2 style={{ color: '#166534' }}>{isCorporate ? 'Record Income' : 'Add Allowance / Income'}</h2>
           <button className="close-expense-btn" onClick={onClose} disabled={loading} style={{ color: '#166534', borderColor: '#bbf7d0' }}>
             Close
           </button>
