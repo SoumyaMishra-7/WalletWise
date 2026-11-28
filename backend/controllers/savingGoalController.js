@@ -1,6 +1,7 @@
 const SavingsGoal = require('../models/SavingGoal');
 const { isValidObjectId } = require('../utils/validation');
 const gamification = require('../utils/gamification');
+const { parseContribution, contributeToGoal } = require('../utils/savingsGoalContribution');
 
 // Calculate predictive fields helper
 const calculatePredictiveFields = (goal) => {
@@ -164,20 +165,16 @@ const addAmount = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid goal ID format' });
         }
 
-        const amount = parseFloat(req.body?.amount);
+        const amount = parseContribution(req.body?.amount);
 
-        if (!amount || isNaN(amount) || amount <= 0) {
+        if (amount === null) {
             return res.status(400).json({
                 success: false,
                 message: 'Valid amount is required'
             });
         }
 
-        const goal = await SavingsGoal.findOne({
-            _id: goalId,
-            userId: req.userId,
-            isActive: true
-        });
+        const goal = await contributeToGoal(SavingsGoal, req.userId, goalId, amount);
 
         if (!goal) {
             return res.status(404).json({
@@ -185,9 +182,6 @@ const addAmount = async (req, res) => {
                 message: 'Goal not found'
             });
         }
-
-        goal.currentAmount = Math.min(goal.targetAmount, goal.currentAmount + amount);
-        await goal.save();
 
         res.json({
             success: true,
