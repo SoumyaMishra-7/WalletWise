@@ -452,7 +452,7 @@ Distributed under the MIT License. See `LICENSE` for more information.
 **Soumya Mishra**
 
 - GitHub: [@SoumyaMishra-7](https://github.com/SoumyaMishra-7)
-- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://github.com/SoumyaMishra-7/WalletWise)
+- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://walletwisefrontend.vercel.app/)
 
 ---
 
