@@ -433,16 +433,23 @@ const updateBudget = async (req, res) => {
             });
         }
 
-        if (updates.categories) {
-            // Validate each category has numeric amount and percentage before summing
+        if (updates.categories !== undefined) {
+            if (!Array.isArray(updates.categories) || updates.categories.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'At least one category is required'
+                });
+            }
+
+            // Validate finite numeric fields before performing either sum.
             for (const cat of updates.categories) {
-                if (typeof cat.percentage !== 'number' || isNaN(cat.percentage) || cat.percentage < 0 || cat.percentage > 100) {
+                if (!cat || !Number.isFinite(cat.percentage) || cat.percentage < 0 || cat.percentage > 100) {
                     return res.status(400).json({
                         success: false,
                         message: 'Each category must have a valid percentage between 0 and 100'
                     });
                 }
-                if (typeof cat.amount !== 'number' || isNaN(cat.amount) || cat.amount < 0) {
+                if (!Number.isFinite(cat.amount) || cat.amount < 0) {
                     return res.status(400).json({
                         success: false,
                         message: 'Each category must have a valid non-negative amount'
@@ -459,17 +466,7 @@ const updateBudget = async (req, res) => {
 
             // Ensure we use the right totalBudget to compare against (either the new one or existing)
             const expectedTotal = updates.totalBudget !== undefined ? updates.totalBudget : budget.totalBudget;
-            let totalAmount = 0;
-
-            for (const category of updates.categories) {
-                if (category.amount < 0) {
-                    return res.status(400).json({
-                        success: false,
-                        message: `Amount for ${category.name} cannot be negative`
-                    });
-                }
-                totalAmount += category.amount;
-            }
+            const totalAmount = updates.categories.reduce((sum, cat) => sum + cat.amount, 0);
 
             if (Math.abs(totalAmount - expectedTotal) > 0.01) {
                 return res.status(400).json({
