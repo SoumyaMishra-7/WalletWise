@@ -1,4 +1,5 @@
 const { isValidObjectId } = require('../utils/validation');
+const { parseContribution, contributeToGoal } = require('../utils/savingsGoalContribution');
 
 /**
  * SavingsGoalService — extracted from savingGoalController.
@@ -144,31 +145,19 @@ class SavingsGoalService {
             return { error: 'Invalid goal ID format', status: 400 };
         }
 
-        const parsedAmount = parseFloat(amount);
-        if (!parsedAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
+        const parsedAmount = parseContribution(amount);
+        if (parsedAmount === null) {
             return { error: 'Valid amount is required', status: 400 };
         }
 
-        const goal = await this.SavingsGoal.findOneAndUpdate(
-            { _id: goalId, userId, isActive: true },
-            [
-                {
-                    $set: {
-                        currentAmount: {
-                            $min: [
-                                "$targetAmount",
-                                { $add: ["$currentAmount", parsedAmount] }
-                            ]
-                        }
-                    }
-                }
-            ],
-            { new: true }
-        );
-
-        if (!goal) {
-            return { error: 'Goal not found', status: 404 };
+        let result;
+        try {
+            result = await contributeToGoal(this.SavingsGoal, userId, goalId, parsedAmount);
+        } catch (error) {
+            if (error.isOperational) return { error: error.message, status: error.statusCode };
+            throw error;
         }
+        const { goal, transfer } = result;
 
         return {
             id: goal._id,
@@ -179,6 +168,7 @@ class SavingsGoalService {
             progress: goal.progress,
             category: goal.category,
             isActive: goal.isActive,
+            transfer: transfer || null,
             ...this.calculatePredictiveFields(goal)
         };
     }

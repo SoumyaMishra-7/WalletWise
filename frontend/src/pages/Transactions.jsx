@@ -6,8 +6,10 @@ import { FaFilter, FaSearch } from 'react-icons/fa';
 import Pagination from '../components/Pagination';
 import EmptyState from '../components/EmptyState';
 import Spinner from '../components/Spinner';
-import { ShoppingBag, SearchX } from 'lucide-react';
+import { ShoppingBag, SearchX, Pencil, Trash2 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
+import { formatCurrency as formatMoney } from '../utils/currency';
 import { useVault } from '../context/VaultContext';
 import { decryptNote } from '../services/encryption';
 import VaultUnlock from '../components/Vault/VaultUnlock';
@@ -26,7 +28,8 @@ const categoryLabelMap = {
 };
 
 const quickFilters = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'Income & expenses' },
+  { id: 'transfers', label: 'Savings transfers' },
   { id: 'month', label: 'This Month' },
   { id: 'food', label: 'Food', categories: ['groceries', 'dining', 'food'] },
   { id: 'transport', label: 'Transport', categories: ['transport', 'travel'] },
@@ -51,6 +54,7 @@ const normalizeMood = (value) => {
 
 const exportColumns = [
   { key: 'date', label: 'Date' },
+  { key: 'type', label: 'Type' },
   { key: 'category', label: 'Category' },
   { key: 'description', label: 'Note' },
   { key: 'amount', label: 'Amount' },
@@ -62,6 +66,11 @@ const Transactions = () => {
   const { user } = useAuth();
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(null);
+  const [editForm, setEditForm] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const mutationRef = useRef(false);
 
   // Vault Mechanics
   const { isUnlocked, cryptoKey } = useVault();
@@ -133,7 +142,8 @@ const Transactions = () => {
 
       console.log('Fetching with params:', params);
 
-      const response = await api.get('/api/transactions', { params, signal });
+      const endpoint = activeQuickFilter === 'transfers' ? '/api/savings-goals/transfers' : '/api/transactions';
+      const response = await api.get(endpoint, { params, signal });
 
       if (response.data?.success) {
         setTransactions(response.data.transactions || []);
@@ -165,9 +175,7 @@ const Transactions = () => {
 
 
   const formatCurrency = (amount) => {
-    const currency = user?.currency || 'USD';
-    const locale = currency === 'INR' ? 'en-IN' : 'en-US';
-    return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount || 0);
+    return formatMoney(amount || 0, user?.currency);
   };
 
   const formatDate = (dateString) =>
@@ -187,6 +195,7 @@ const Transactions = () => {
 
       return {
         date: formatDate(tx.date),
+        type: tx.type,
         category: tx.category || 'others',
         description: exportNote,
         amount: tx.amount,
@@ -232,7 +241,7 @@ const Transactions = () => {
   const handleSkip = async (id) => {
     if (!window.confirm('Are you sure you want to skip the next occurrence of this recurring transaction?')) return;
     try {
-      const response = await api.post(`/api/transactions/${id}/skip`);
+      const response = await api.patch(`/api/transactions/recurring/${id}/skip`);
       if (response.data?.success) {
         alert('Next occurrence skipped successfully!');
         fetchTransactions();
@@ -240,6 +249,65 @@ const Transactions = () => {
     } catch (err) {
       console.error('Failed to skip transaction:', err);
       alert(err.response?.data?.message || 'Failed to skip transaction. Please try again.');
+    }
+  };
+
+  const openEdit = (tx) => {
+    setEditing(tx);
+    setEditForm({
+      amount: String(tx.amount),
+      category: tx.category || 'other',
+      date: String(tx.date || '').slice(0, 10),
+      description: tx.isEncrypted ? '' : (tx.description || '')
+    });
+  };
+
+  const saveEdit = async (event) => {
+    event.preventDefault();
+    if (!editing || mutationRef.current) return;
+    const amount = Number(editForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || !editForm.date) {
+      toast.error('Enter a positive amount and a valid date.');
+      return;
+    }
+    mutationRef.current = true;
+    setSaving(true);
+    try {
+      const payload = {};
+      if (amount !== Number(editing.amount)) payload.amount = amount;
+      if (editForm.category !== editing.category) payload.category = editForm.category;
+      if (editForm.date !== String(editing.date || '').slice(0, 10)) payload.date = editForm.date;
+      if (!editing.isEncrypted && editForm.description !== (editing.description || '')) payload.description = editForm.description;
+      if (!Object.keys(payload).length) { setEditing(null); return; }
+      const response = await api.put(`/api/transactions/${editing._id || editing.id}`, payload);
+      if (!response.data?.success) throw new Error('Update failed');
+      setEditing(null);
+      toast.success('Transaction updated');
+      await fetchTransactions();
+    } catch (error) {
+      if (!error.response) toast.error('Could not update transaction. Refresh before retrying.');
+    } finally {
+      mutationRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleting || mutationRef.current) return;
+    mutationRef.current = true;
+    setSaving(true);
+    try {
+      const response = await api.delete(`/api/transactions/${deleting._id || deleting.id}`);
+      if (!response.data?.success) throw new Error('Delete failed');
+      setDeleting(null);
+      toast.success('Transaction deleted');
+      if (transactions.length === 1 && currentPage > 1) setCurrentPage(currentPage - 1);
+      else await fetchTransactions();
+    } catch (error) {
+      if (!error.response) toast.error('Could not delete transaction. Refresh before retrying.');
+    } finally {
+      mutationRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -386,6 +454,7 @@ const Transactions = () => {
               
               <tbody>
                 {transactions.map((tx) => {
+                  const isTransfer = tx.type === 'transfer';
                   const moodKey = normalizeMood(tx.mood);
                   const mood = moodMeta[moodKey] || moodMeta.neutral;
                   const categoryKey = (tx.category || 'others').toLowerCase();
@@ -415,14 +484,17 @@ const Transactions = () => {
                       <td className="note">{displayNote}</td>
                       <td className={`amount ${tx.type}`}>{formatCurrency(tx.amount)}</td>
                       <td>
-                        <span className="mood-pill" style={{ '--mood-color': mood.color }}>
+                        {isTransfer ? '—' : <span className="mood-pill" style={{ '--mood-color': mood.color }}>
                           <span className="mood-emoji" aria-hidden="true">
                             {mood.emoji}
                           </span>
                           {mood.label}
-                        </span>
+                        </span>}
                       </td>
                       <td>
+                        {isTransfer ? <span>Transfer record</span> : <div className="transaction-row-actions">
+                          <button type="button" className="ghost-button transaction-edit" onClick={() => openEdit(tx)} aria-label="Edit transaction" title="Edit transaction"><Pencil size={15} /> Edit</button>
+                          <button type="button" className="ghost-button transaction-delete" onClick={() => setDeleting(tx)} aria-label="Delete transaction" title="Delete transaction"><Trash2 size={15} /> Delete</button>
                         {tx.isRecurring && (
                           <button
                             className="ghost-button skip-button"
@@ -433,6 +505,7 @@ const Transactions = () => {
                             Skip Next
                           </button>
                         )}
+                        </div>}
                       </td>
                     </tr>
                   );
@@ -448,6 +521,32 @@ const Transactions = () => {
           </>
         )}
       </section>
+
+      {editing && editForm && (
+        <div className="transaction-dialog-backdrop">
+          <form className="transaction-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-transaction-title" onSubmit={saveEdit}>
+            <h2 id="edit-transaction-title">Edit transaction</h2>
+            <p>Update your {editing.type} details. Your balance will reflect the changes.</p>
+            <label>Amount<input type="number" min="0.01" step="any" required autoFocus value={editForm.amount} onChange={e => setEditForm(f => ({ ...f, amount: e.target.value }))} disabled={saving} /></label>
+            <label>Category<select value={editForm.category} onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))} disabled={saving}>
+              {[...new Set([editForm.category, ...(editing.type === 'income' ? ['pocket_money', 'salary', 'freelance', 'gift', 'investment', 'other'] : ['food', 'transport', 'shopping', 'entertainment', 'education', 'healthcare', 'housing', 'other'])])].map(category => <option key={category} value={category}>{category.replace(/_/g, ' ')}</option>)}
+            </select></label>
+            <label>Date<input type="date" required value={editForm.date} onChange={e => setEditForm(f => ({ ...f, date: e.target.value }))} disabled={saving} /></label>
+            {!editing.isEncrypted && <label>Note<textarea maxLength={200} value={editForm.description} onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))} disabled={saving} /></label>}
+            {editing.isEncrypted && <p>Your encrypted note will remain unchanged.</p>}
+            <div className="transaction-dialog-actions"><button type="button" className="ghost-button" disabled={saving} onClick={() => setEditing(null)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button></div>
+          </form>
+        </div>
+      )}
+      {deleting && (
+        <div className="transaction-dialog-backdrop">
+          <section className="transaction-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-transaction-title">
+            <h2 id="delete-transaction-title">Delete transaction?</h2>
+            <p>Remove this {deleting.type} of {formatCurrency(deleting.amount)}? The corresponding balance adjustment will be reversed. This cannot be undone.</p>
+            <div className="transaction-dialog-actions"><button autoFocus type="button" className="ghost-button" disabled={saving} onClick={() => setDeleting(null)}>Cancel</button><button type="button" className="transaction-confirm-delete" disabled={saving} onClick={confirmDelete}>{saving ? 'Deleting…' : 'Delete transaction'}</button></div>
+          </section>
+        </div>
+      )}
 
       {showVaultUnlock && (
         <VaultUnlock

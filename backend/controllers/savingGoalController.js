@@ -1,7 +1,9 @@
 const SavingsGoal = require('../models/SavingGoal');
-const User = require('../models/User');
+const SavingsTransfer = require('../models/SavingsTransfer');
+const { escapeRegex } = require('../utils/helpers');
 const { isValidObjectId } = require('../utils/validation');
 const gamification = require('../utils/gamification');
+const { parseContribution, contributeToGoal } = require('../utils/savingsGoalContribution');
 
 // Calculate predictive fields helper
 const calculatePredictiveFields = (goal) => {
@@ -165,52 +167,21 @@ const addAmount = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid goal ID format' });
         }
 
-        const amount = parseFloat(req.body?.amount);
+        const amount = parseContribution(req.body?.amount);
 
-        if (!amount || isNaN(amount) || amount <= 0) {
+        if (amount === null) {
             return res.status(400).json({
                 success: false,
                 message: 'Valid amount is required'
             });
         }
 
-        const goal = await SavingsGoal.findOne({
-            _id: goalId,
-            userId: req.userId,
-            isActive: true
-        });
-
-        if (!goal) {
-            return res.status(404).json({
-                success: false,
-                message: 'Goal not found'
-            });
-        }
-
-        // Check user has sufficient wallet balance before transferring
-        const user = await User.findById(req.userId).lean();
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'User not found' });
-        }
-        if ((user.walletBalance || 0) < amount) {
-            return res.status(400).json({
-                success: false,
-                message: 'Insufficient wallet balance to add to this goal'
-            });
-        }
-
-        const actualAdded = Math.min(amount, goal.targetAmount - goal.currentAmount);
-        goal.currentAmount = Math.min(goal.targetAmount, goal.currentAmount + amount);
-        await goal.save();
-
-        // Deduct the transferred amount from the user's personal wallet
-        await User.findByIdAndUpdate(req.userId, {
-            $inc: { walletBalance: -actualAdded }
-        });
+        const { goal, transfer } = await contributeToGoal(SavingsGoal, req.userId, goalId, amount);
 
         res.json({
             success: true,
-            message: 'Amount added successfully',
+            message: transfer ? 'Amount added successfully' : 'Goal is already funded',
+            transfer: transfer || null,
             goal: {
                 id: goal._id,
                 name: goal.name,
@@ -224,13 +195,58 @@ const addAmount = async (req, res) => {
             }
         });
     } catch (error) {
+        if (error.isOperational) {
+            return res.status(error.statusCode).json({ success: false, message: error.message });
+        }
         console.error('Add amount error:', error);
         res.status(500).json({ success: false, message: 'Failed to add amount' });
+    }
+};
+
+// Read-only transfers are listed separately from normal income/expense
+// transactions so ordinary editing, deletion and reports cannot double-count
+// or reverse a savings transfer.
+const getTransfers = async (req, res) => {
+    try {
+        const { page, limit, sort, search, startDate, endDate } = req.query;
+        const query = { userId: req.userId };
+        if (search) {
+            const escaped = escapeRegex(String(search).slice(0, 200));
+            const regex = new RegExp(escaped, 'i');
+            query.$or = [{ description: regex }, { category: regex }];
+        }
+        if (startDate || endDate) {
+            query.date = {};
+            if (startDate) {
+                const start = new Date(startDate);
+                if (!Number.isFinite(start.getTime())) return res.status(400).json({ success: false, message: 'Invalid start date' });
+                query.date.$gte = start;
+            }
+            if (endDate) {
+                const end = new Date(endDate);
+                if (!Number.isFinite(end.getTime())) return res.status(400).json({ success: false, message: 'Invalid end date' });
+                end.setHours(23, 59, 59, 999);
+                query.date.$lte = end;
+            }
+        }
+        const pageNum = Math.max(1, parseInt(page, 10) || 1);
+        const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+        const sorting = { oldest: { date: 1, _id: 1 }, 'amount-high': { amount: -1, _id: -1 }, 'amount-low': { amount: 1, _id: 1 } };
+        const sortOptions = Object.hasOwn(sorting, sort) ? sorting[sort] : { date: -1, _id: -1 };
+        const [transactions, total] = await Promise.all([
+            SavingsTransfer.find(query).sort(sortOptions).skip((pageNum - 1) * limitNum).limit(limitNum).lean(),
+            SavingsTransfer.countDocuments(query)
+        ]);
+        res.json({ success: true, transactions, pagination: { page: pageNum, total, pages: Math.ceil(total / limitNum) } });
+    } catch (error) {
+        console.error('Get savings transfers error:', error);
+        res.status(500).json({ success: false, message: 'Failed to fetch transfers' });
     }
 };
 
 module.exports = {
     createGoal,
     getAllGoals,
-    addAmount
+    addAmount,
+    getTransfers
 };

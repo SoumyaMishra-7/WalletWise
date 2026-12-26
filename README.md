@@ -13,6 +13,24 @@
 
 ---
 
+## 📑 Table of Contents
+
+- [📖 Overview](#-overview)
+- [🚀 Why WalletWise Exists](#-why-walletwise-exists)
+- [🧠 Design Principle: Behaviour-Aware Finance](#-design-principle-behaviour-aware-finance)
+- [🏗️ Architectural Overview](#-architectural-overview)
+- [🔩 Core Functional Components](#-core-functional-components)
+- [💡 Value Proposition](#-value-proposition)
+- [🎯 Target Audience](#-target-audience)
+- [🛠️ Tech Stack](#-tech-stack)
+- [🚀 Getting Started](#-getting-started)
+- [📊 Roadmap](#-roadmap)
+- [🤝 Contributing](#-contributing)
+- [📄 License](#-license)
+- [📧 Contact](#-contact)
+
+---
+
 ## 📖 Overview
 
 WalletWise is a next-generation personal finance platform designed to **teach, guide, and protect** users—especially students and young professionals—from poor financial decisions.
@@ -365,6 +383,24 @@ npm run dev
 
 The server will start on `http://localhost:5000` by default.
 
+#### Savings transfers
+
+Contributions made through `POST/PATCH /api/v1/savings-goals/:id/add` move
+funds from the personal wallet into the savings goal. They are capped at the
+goal's remaining amount and rejected when the wallet cannot cover that cap.
+A separate immutable transfer ledger prevents these internal movements from
+being counted as income or expenses. Choose **Savings transfers** in the
+Transactions page or read `GET /api/v1/savings-goals/transfers` with an
+authenticated account.
+
+Transfers require MongoDB Atlas or a local replica set because the wallet,
+goal, and audit entry are committed together. For local development
+initialize a replica set (e.g. start MongoDB with `--replSet rs0` and run
+`rs.initiate()` once in mongosh), then set
+`MONGODB_URI=mongodb://localhost:27017/walletwise?replicaSet=rs0`.
+A standalone server rejects contributions without changing financial records.
+
+
 ---
 
 ### 3. Frontend Setup
@@ -434,7 +470,7 @@ Distributed under the MIT License. See `LICENSE` for more information.
 **Soumya Mishra**
 
 - GitHub: [@SoumyaMishra-7](https://github.com/SoumyaMishra-7)
-- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://github.com/SoumyaMishra-7/WalletWise)
+- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://walletwisefrontend.vercel.app/)
 
 ---
 
