@@ -1,6 +1,14 @@
+// Restrict integration tests to the local in-memory database.
+jest.mock('../utils/currencyConverter', () => ({
+    BASE_CURRENCY: 'USD',
+    getRate: jest.fn().mockResolvedValue(1)
+}));
+jest.mock('../utils/mailer', () => ({ sendEmail: jest.fn() }));
+
 const request = require('supertest');
 const app = require('../server');
 const SavingsGoal = require('../models/SavingGoal');
+const User = require('../models/User');
 const mongoose = require('mongoose');
 
 describe('Savings Goals Protected Routes', () => {
@@ -18,6 +26,7 @@ describe('Savings Goals Protected Routes', () => {
         };
         const regRes = await request(app).post('/api/v1/auth/register').send(userData);
         token = regRes.body.token;
+        await User.updateOne({ email: userData.email }, { $set: { walletBalance: 1000 } });
     });
 
     it('POST /api/savings-goals should creating a savings goal (protected)', async () => {

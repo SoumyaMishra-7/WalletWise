@@ -383,6 +383,24 @@ npm run dev
 
 The server will start on `http://localhost:5000` by default.
 
+#### Savings transfers
+
+Contributions made through `POST/PATCH /api/v1/savings-goals/:id/add` move
+funds from the personal wallet into the savings goal. They are capped at the
+goal's remaining amount and rejected when the wallet cannot cover that cap.
+A separate immutable transfer ledger prevents these internal movements from
+being counted as income or expenses. Choose **Savings transfers** in the
+Transactions page or read `GET /api/v1/savings-goals/transfers` with an
+authenticated account.
+
+Transfers require MongoDB Atlas or a local replica set because the wallet,
+goal, and audit entry are committed together. For local development
+initialize a replica set (e.g. start MongoDB with `--replSet rs0` and run
+`rs.initiate()` once in mongosh), then set
+`MONGODB_URI=mongodb://localhost:27017/walletwise?replicaSet=rs0`.
+A standalone server rejects contributions without changing financial records.
+
+
 ---
 
 ### 3. Frontend Setup

@@ -28,7 +28,8 @@ const categoryLabelMap = {
 };
 
 const quickFilters = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'Income & expenses' },
+  { id: 'transfers', label: 'Savings transfers' },
   { id: 'month', label: 'This Month' },
   { id: 'food', label: 'Food', categories: ['groceries', 'dining', 'food'] },
   { id: 'transport', label: 'Transport', categories: ['transport', 'travel'] },
@@ -53,6 +54,7 @@ const normalizeMood = (value) => {
 
 const exportColumns = [
   { key: 'date', label: 'Date' },
+  { key: 'type', label: 'Type' },
   { key: 'category', label: 'Category' },
   { key: 'description', label: 'Note' },
   { key: 'amount', label: 'Amount' },
@@ -140,7 +142,8 @@ const Transactions = () => {
 
       console.log('Fetching with params:', params);
 
-      const response = await api.get('/api/transactions', { params, signal });
+      const endpoint = activeQuickFilter === 'transfers' ? '/api/savings-goals/transfers' : '/api/transactions';
+      const response = await api.get(endpoint, { params, signal });
 
       if (response.data?.success) {
         setTransactions(response.data.transactions || []);
@@ -192,6 +195,7 @@ const Transactions = () => {
 
       return {
         date: formatDate(tx.date),
+        type: tx.type,
         category: tx.category || 'others',
         description: exportNote,
         amount: tx.amount,
@@ -450,6 +454,7 @@ const Transactions = () => {
               
               <tbody>
                 {transactions.map((tx) => {
+                  const isTransfer = tx.type === 'transfer';
                   const moodKey = normalizeMood(tx.mood);
                   const mood = moodMeta[moodKey] || moodMeta.neutral;
                   const categoryKey = (tx.category || 'others').toLowerCase();
@@ -479,15 +484,15 @@ const Transactions = () => {
                       <td className="note">{displayNote}</td>
                       <td className={`amount ${tx.type}`}>{formatCurrency(tx.amount)}</td>
                       <td>
-                        <span className="mood-pill" style={{ '--mood-color': mood.color }}>
+                        {isTransfer ? '—' : <span className="mood-pill" style={{ '--mood-color': mood.color }}>
                           <span className="mood-emoji" aria-hidden="true">
                             {mood.emoji}
                           </span>
                           {mood.label}
-                        </span>
+                        </span>}
                       </td>
                       <td>
-                        <div className="transaction-row-actions">
+                        {isTransfer ? <span>Transfer record</span> : <div className="transaction-row-actions">
                           <button type="button" className="ghost-button transaction-edit" onClick={() => openEdit(tx)} aria-label="Edit transaction" title="Edit transaction"><Pencil size={15} /> Edit</button>
                           <button type="button" className="ghost-button transaction-delete" onClick={() => setDeleting(tx)} aria-label="Delete transaction" title="Delete transaction"><Trash2 size={15} /> Delete</button>
                         {tx.isRecurring && (
@@ -500,7 +505,7 @@ const Transactions = () => {
                             Skip Next
                           </button>
                         )}
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   );

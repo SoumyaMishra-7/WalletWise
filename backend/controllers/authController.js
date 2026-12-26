@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Transaction = require('../models/Transactions');
 const Budget = require('../models/Budget');
 const SavingsGoal = require('../models/SavingGoal');
+const SavingsTransfer = require('../models/SavingsTransfer');
 const Subscription = require('../models/Subscription');
 const Investment = require('../models/Investment');
 const Wallet = require('../models/Wallet');
@@ -631,6 +632,7 @@ const deleteAccount = asyncHandler(async (req, res) => {
     Transaction.deleteMany({ userId }),
     Budget.deleteMany({ userId }),
     SavingsGoal.deleteMany({ userId }),
+    SavingsTransfer.deleteMany({ userId }),
     Subscription.deleteMany({ userId }),
     Investment.deleteMany({ userId }),
     TransactionActivity.deleteMany({ userId }),
