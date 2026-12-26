@@ -27,11 +27,12 @@ const fetchExchangeRates = async () => {
     return ratesCache.rates;
 };
 
-// Initialize rates (lazy loading is also implemented)
-fetchExchangeRates();
-
-// Set interval to update rates every 12 hours
-setInterval(fetchExchangeRates, 12 * 60 * 60 * 1000);
+// Lazy loading still works in tests, without starting network activity and
+// a long-lived interval just because the module is imported.
+if (process.env.NODE_ENV !== 'test') {
+    fetchExchangeRates();
+    setInterval(fetchExchangeRates, 12 * 60 * 60 * 1000).unref();
+}
 
 const getRate = async (targetCurrency) => {
     // Check if rates need refresh

@@ -52,13 +52,20 @@ describe('API Client Interceptor', () => {
         // 1. Initial request fails with 401
         mockApi.onGet('/protected').replyOnce(401);
 
-        // 2. Refresh request fails
+        // 2. Refresh request fails, followed by the intentional logout request.
         mockRefresh.onPost('/auth/refresh').reply(401);
+        mockRefresh.onPost('/auth/logout').reply(200);
 
-        // Execute request expecting rejection
-        await expect(api.get('/protected')).rejects.toThrow();
-
-        // Verify refresh was called
-        expect(mockRefresh.history.post.length).toBe(1);
+        // Avoid jsdom's unsupported full-page navigation, while verifying that
+        // the client rejects the request and cleans up its authentication state.
+        const previousPath = window.location.pathname + window.location.search + window.location.hash;
+        window.history.replaceState(null, '', '/login');
+        try {
+            await expect(api.get('/protected')).rejects.toThrow();
+            expect(mockRefresh.history.post.map(request => request.url))
+                .toEqual(['/auth/refresh', '/auth/logout']);
+        } finally {
+            window.history.replaceState(null, '', previousPath);
+        }
     });
 });

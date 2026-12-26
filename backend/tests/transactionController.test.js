@@ -1,5 +1,3 @@
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-const mongoose = require('mongoose');
 const User = require('../models/User');
 const Transaction = require('../models/Transactions');
 const Wallet = require('../models/Wallet');
@@ -11,22 +9,17 @@ const {
     deleteTransaction
 } = require('../controllers/transactionController');
 
-let mongoServer;
 
 jest.setTimeout(60000);
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
+    // The shared Jest fixture in setup.js already owns the database connection.
     await User.createCollection();
     await Transaction.createCollection();
     await Wallet.createCollection();
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
     mockdate.reset();
 });
 
