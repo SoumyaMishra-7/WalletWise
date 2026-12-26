@@ -5,6 +5,7 @@ import './App.css';
 import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { VaultProvider } from './context/VaultContext';
+import { WorkspaceProvider } from './context/WorkspaceContext';
 
 import Homepage from './components/Homepage';
 import Dashboard from './components/Dashboard';
@@ -40,6 +41,7 @@ function App() {
   return (
     <AuthProvider>
       <ThemeProvider>
+        <WorkspaceProvider>
         <VaultProvider>
           <Router>
             <div className="app">
@@ -270,6 +272,7 @@ function App() {
             </div>
           </Router>
         </VaultProvider>
+        </WorkspaceProvider>
       </ThemeProvider>
     </AuthProvider>
   );
