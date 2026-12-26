@@ -13,6 +13,24 @@
 
 ---
 
+## 📑 Table of Contents
+
+- [📖 Overview](#-overview)
+- [🚀 Why WalletWise Exists](#-why-walletwise-exists)
+- [🧠 Design Principle: Behaviour-Aware Finance](#-design-principle-behaviour-aware-finance)
+- [🏗️ Architectural Overview](#-architectural-overview)
+- [🔩 Core Functional Components](#-core-functional-components)
+- [💡 Value Proposition](#-value-proposition)
+- [🎯 Target Audience](#-target-audience)
+- [🛠️ Tech Stack](#-tech-stack)
+- [🚀 Getting Started](#-getting-started)
+- [📊 Roadmap](#-roadmap)
+- [🤝 Contributing](#-contributing)
+- [📄 License](#-license)
+- [📧 Contact](#-contact)
+
+---
+
 ## 📖 Overview
 
 WalletWise is a next-generation personal finance platform designed to **teach, guide, and protect** users—especially students and young professionals—from poor financial decisions.
@@ -365,6 +383,24 @@ npm run dev
 
 The server will start on `http://localhost:5000` by default.
 
+#### Transaction deletion and undo
+
+Deletion and restoration atomically modify the transaction and its original
+wallet balance. Connect to MongoDB Atlas or a local MongoDB replica set
+(e.g. run a local instance with `--replSet rs0`, initialize it once with
+`rs.initiate()` in mongosh, and use
+`mongodb://localhost:27017/walletwise?replicaSet=rs0` as `MONGODB_URI`).
+A standalone MongoDB server cannot provide these atomic operations; delete
+and undo fail without changing balances or transactions.
+
+An authenticated `DELETE /api/v1/transactions/:id` returns the deleted
+transaction as before. The same user may call
+`POST /api/v1/transactions/:id/undo` within 15 minutes, providing the ID in
+the URL only. The API ignores client-supplied transaction fields, checks
+ownership and current wallet membership, and restores the original record and
+balance exactly once. Expired snapshots are removed by MongoDB's TTL index.
+
+
 ---
 
 ### 3. Frontend Setup
@@ -434,7 +470,7 @@ Distributed under the MIT License. See `LICENSE` for more information.
 **Soumya Mishra**
 
 - GitHub: [@SoumyaMishra-7](https://github.com/SoumyaMishra-7)
-- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://github.com/SoumyaMishra-7/WalletWise)
+- Project Link: [https://github.com/SoumyaMishra-7/WalletWise](https://walletwisefrontend.vercel.app/)
 
 ---
 

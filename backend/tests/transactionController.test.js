@@ -1,7 +1,6 @@
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-const mongoose = require('mongoose');
 const User = require('../models/User');
 const Transaction = require('../models/Transactions');
+const Wallet = require('../models/Wallet');
 const mockdate = require('mockdate');
 const {
     addTransaction,
@@ -10,27 +9,23 @@ const {
     deleteTransaction
 } = require('../controllers/transactionController');
 
-let mongoServer;
 
 jest.setTimeout(60000);
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
     await User.createCollection();
     await Transaction.createCollection();
+    await Wallet.createCollection();
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
     mockdate.reset();
 });
 
 beforeEach(async () => {
     await User.deleteMany({});
     await Transaction.deleteMany({});
+    await Wallet.deleteMany({});
     mockdate.reset();
 });
 
@@ -143,6 +138,57 @@ describe('Transaction Controller', () => {
             // Next execution should be exactly 1 month later
             expect(tx.nextExecutionDate.toISOString()).toBe(new Date('2024-02-01T10:00:00.000Z').toISOString());
         });
+
+        it('should reject transactions for wallets the user cannot access', async () => {
+            const owner = new User({
+                studentId: 'OWNER001',
+                email: 'owner@example.com',
+                walletBalance: 1000
+            });
+            await owner.save();
+
+            const wallet = await Wallet.create({
+                name: 'Private wallet',
+                owner: owner._id,
+                members: [{ user: owner._id, role: 'admin' }],
+                balance: 500
+            });
+
+            const req = mockRequest({
+                type: 'expense',
+                amount: 200,
+                category: 'food',
+                walletId: wallet._id.toString()
+            }, {}, {}, user._id);
+            const res = mockResponse();
+
+            await addTransaction(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(await Transaction.countDocuments({ userId: user._id })).toBe(0);
+            expect((await Wallet.findById(wallet._id)).balance).toBe(500);
+        });
+    });
+
+    describe('Optimistic Concurrency Control (OCC)', () => {
+        it('should handle concurrent addTransaction requests without losing balance updates', async () => {
+            const reqs = [1, 2, 3].map(i => mockRequest({
+                type: 'expense',
+                amount: 100,
+                category: 'shopping',
+                description: `concurrent ${i}`
+            }, {}, {}, user._id));
+
+            const responses = reqs.map(() => mockResponse());
+
+            await Promise.all(reqs.map((req, i) => addTransaction(req, responses[i])));
+
+            const updatedUser = await User.findById(user._id);
+            expect(updatedUser.walletBalance).toBe(700); // 1000 - (100 * 3)
+            
+            const txCount = await Transaction.countDocuments({ userId: user._id, category: 'shopping' });
+            expect(txCount).toBe(3);
+        });
     });
 
     describe('updateTransaction', () => {
@@ -235,6 +281,72 @@ describe('Transaction Controller', () => {
             // Check next execution date
             const updatedRecurring = await Transaction.findById(recurringTx._id);
             expect(updatedRecurring.nextExecutionDate.toISOString()).toBe(new Date('2024-02-01T08:00:00.000Z').toISOString());
+        });
+
+        it('should not break the list or lose the schedule when a recurring item fails to process', async () => {
+            mockdate.set('2024-01-01T10:00:00.000Z');
+            const dueDate = new Date('2024-01-01T08:00:00.000Z');
+
+            // Inserted via the raw collection to bypass schema validation, so that
+            // spawning this occurrence fails on save (category not in the enum).
+            const broken = await Transaction.collection.insertOne({
+                userId: user._id,
+                type: 'expense',
+                amount: 50,
+                category: 'not-a-real-category',
+                isRecurring: true,
+                recurringInterval: 'monthly',
+                nextExecutionDate: dueDate,
+                walletId: null,
+                date: new Date()
+            });
+
+            const healthy = await new Transaction({
+                userId: user._id,
+                type: 'income',
+                amount: 300,
+                category: 'salary',
+                isRecurring: true,
+                recurringInterval: 'monthly',
+                nextExecutionDate: dueDate
+            }).save();
+
+            const req = mockRequest({}, {}, {}, user._id);
+            const res = mockResponse();
+            await getAllTransactions(req, res, (err) => { throw err; });
+
+            // The request succeeds and the healthy recurrence is still processed
+            expect(res.json).toHaveBeenCalled();
+            const updatedUser = await User.findById(user._id);
+            expect(updatedUser.walletBalance).toBe(1300); // failed item fully reverted
+
+            // The failed recurrence stays due (not pushed a year ahead) so it can retry
+            const stillDue = await Transaction.findById(broken.insertedId);
+            expect(stillDue.nextExecutionDate.toISOString()).toBe(dueDate.toISOString());
+
+            const advanced = await Transaction.findById(healthy._id);
+            expect(advanced.nextExecutionDate.toISOString()).toBe(new Date('2024-02-01T08:00:00.000Z').toISOString());
+        });
+
+        it('should execute a due recurring transaction only once under concurrent requests', async () => {
+            mockdate.set('2024-01-01T10:00:00.000Z');
+
+            await new Transaction({
+                userId: user._id,
+                type: 'income',
+                amount: 100,
+                category: 'salary',
+                isRecurring: true,
+                recurringInterval: 'monthly',
+                nextExecutionDate: new Date('2024-01-01T08:00:00.000Z')
+            }).save();
+
+            await Promise.all([1, 2, 3].map(() =>
+                getAllTransactions(mockRequest({}, {}, {}, user._id), mockResponse(), () => {})
+            ));
+
+            const updatedUser = await User.findById(user._id);
+            expect(updatedUser.walletBalance).toBe(1100); // 1000 + a single 100
         });
 
         it('should correctly filter and sort transactions', async () => {
