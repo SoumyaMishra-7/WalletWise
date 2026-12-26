@@ -221,6 +221,20 @@ const addTransaction = catchAsync(async (req, res, next) => {
   });
 });
 
+// Verify access before querying or updating transactions associated with a wallet.
+const requireWalletMembership = async (walletId, userId) => {
+  if (!isValidObjectId(walletId)) {
+    throw new AppError('Invalid wallet ID format', 400);
+  }
+  const wallet = await Wallet.findById(walletId).select('members.user').lean();
+  if (!wallet) {
+    throw new AppError('Wallet not found', 404);
+  }
+  if (!wallet.members.some((member) => member.user.toString() === userId.toString())) {
+    throw new AppError('Access denied to this wallet', 403);
+  }
+};
+
 // ================= GET ALL TRANSACTIONS =================
 const getAllTransactions = catchAsync(async (req, res) => {
   const userId = req.userId;
@@ -238,6 +252,7 @@ const getAllTransactions = catchAsync(async (req, res) => {
 
   const query = {};
   if (walletId) {
+    await requireWalletMembership(walletId, userId);
     query.walletId = walletId;
   } else {
     query.userId = userId;
@@ -411,6 +426,14 @@ const updateTransaction = catchAsync(async (req, res) => {
   }
 
   const updateData = parsed.data;
+
+  // An owned transaction does not grant access to an arbitrary shared wallet.
+  if (oldTransaction.walletId) {
+    await requireWalletMembership(oldTransaction.walletId.toString(), userId);
+  }
+  if (updateData.walletId && updateData.walletId !== oldTransaction.walletId?.toString()) {
+    await requireWalletMembership(updateData.walletId, userId);
+  }
 
   // Compute old contribution to wallet balance before mutating the document
   const oldBalanceEffect = oldTransaction.type === 'income'

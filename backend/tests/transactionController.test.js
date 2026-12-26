@@ -16,17 +16,22 @@ let mongoServer;
 jest.setTimeout(60000);
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
+    // Jest's shared setup already connects to an in-memory MongoDB. Only
+    // create a dedicated replica set when running this suite without it.
+    if (mongoose.connection.readyState !== 1) {
+        mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+        await mongoose.connect(mongoServer.getUri());
+    }
     await User.createCollection();
     await Transaction.createCollection();
     await Wallet.createCollection();
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
+    if (mongoServer) {
+        await mongoose.disconnect();
+        await mongoServer.stop();
+    }
     mockdate.reset();
 });
 
