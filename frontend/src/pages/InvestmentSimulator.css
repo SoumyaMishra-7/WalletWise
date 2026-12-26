@@ -256,3 +256,57 @@
     grid-template-columns: 1fr;
   }
 }
+/* Keep status messages and retry controls visible on narrow screens. */
+.simulator-grid > * {
+  min-width: 0;
+}
+
+.investment-status {
+  padding: 1rem;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #334155;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.investment-status-error {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.investment-retry {
+  display: inline-block;
+  margin-top: 0.75rem;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  color: white;
+  background: #4338ca;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.investment-retry:focus-visible {
+  outline: 3px solid #3730a3;
+  outline-offset: 3px;
+}
+
+.holdings-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 480px) {
+  .simulator-page {
+    padding: 1rem;
+  }
+
+  .simulator-page .balances,
+  .simulator-page .stock-card {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+}
