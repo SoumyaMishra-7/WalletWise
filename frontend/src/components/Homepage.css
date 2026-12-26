@@ -794,6 +794,17 @@ body.theme-dark .ww-header.scrolled {
   text-decoration: underline;
 }
 
+/* Keep the feature links visible to keyboard users and clear of the fixed header. */
+.ww-bento-link:focus-visible,
+.ww-step-col[id]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 4px;
+}
+
+.ww-step-col[id] {
+  scroll-margin-top: 100px;
+}
+
 /* Visuals Area (Right side of span-2 cards) */
 .ww-bento-visual {
   flex: 1;

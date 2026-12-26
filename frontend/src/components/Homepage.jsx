@@ -36,8 +36,14 @@ const Homepage = () => {
           const targetElement = document.getElementById(targetId);
 
           if (targetElement) {
+            // Keyboard activation should move focus to the feature information,
+            // not leave it on an off-screen link.
+            if (target.classList.contains("ww-bento-link")) {
+              targetElement.focus({ preventScroll: true });
+            }
+            const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
             targetElement.scrollIntoView({
-              behavior: "smooth",
+              behavior: reduceMotion ? "instant" : "smooth",
               block: "start",
             });
 
@@ -574,7 +580,7 @@ const Homepage = () => {
                   icon: <Compass size={24} />,
                   title: "Flexible Budgeting",
                   text: "Plan tuition, rent, and daily spending with flexible lanes designed for student life.",
-                  link: "/login",
+                  link: "#how-budgeting",
                   visual: (
                     <div className="ww-bento-visual">
                       <div className="bar-group">
@@ -608,7 +614,7 @@ const Homepage = () => {
                   icon: <BarChart3 size={24} />,
                   title: "Visual Reports",
                   text: "Generate weekly insights that explain exactly where your money goes.",
-                  link: "/login",
+                  link: "#how-reports",
                   visual: (
                     <div className="ww-bento-visual">
                       <div className="chart-row">
@@ -645,7 +651,7 @@ const Homepage = () => {
                     <p>{item.text}</p>
                     {item.link && (
                       <a href={item.link} className="ww-bento-link" aria-label={`Learn more about ${item.title}`}>
-                        Learn more <ArrowUpRight size={16} />
+                        Learn more <ArrowUpRight size={16} aria-hidden="true" />
                       </a>
                     )}
                   </div>
@@ -667,19 +673,21 @@ const Homepage = () => {
             <div className="ww-steps-row">
               {[
                 {
-                  title: "Set up your dashboard",
-                  text: "Add income, tuition, and recurring expenses to build your baseline.",
+                  id: "how-budgeting",
+                  title: "Set up your dashboard and budget",
+                  text: "Add income, tuition, and recurring expenses, then allocate spending limits by category. Compare your spending with those limits as you go.",
                 },
                 {
                   title: "Track and categorize",
                   text: "Log spending or import transactions to keep your categories accurate.",
                 },
                 {
-                  title: "Review insights weekly",
-                  text: "See your savings, adjust budgets, and stay on top of your goals.",
+                  id: "how-reports",
+                  title: "Review your visual reports weekly",
+                  text: "Compare spending by category and over time in the reports. Use the trends to adjust budgets, check savings progress, and prepare for upcoming expenses.",
                 },
               ].map((step, index) => (
-                <div className="ww-step-col" key={index}>
+                <div className="ww-step-col" id={step.id} tabIndex={step.id ? -1 : undefined} key={index}>
                   <div className="ww-step-num">0{index + 1}</div>
                   <h3>{step.title}</h3>
                   <p>{step.text}</p>
