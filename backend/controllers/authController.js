@@ -4,6 +4,7 @@ const { isSupportedCurrency } = require('../constants/currencies');
 const crypto = require('crypto');
 const User = require('../models/User');
 const Transaction = require('../models/Transactions');
+const DeletedTransaction = require('../models/DeletedTransaction');
 const Budget = require('../models/Budget');
 const SavingsGoal = require('../models/SavingGoal');
 const Subscription = require('../models/Subscription');
@@ -629,6 +630,7 @@ const deleteAccount = asyncHandler(async (req, res) => {
 
   const deletionTasks = [
     Transaction.deleteMany({ userId }),
+    DeletedTransaction.deleteMany({ userId }),
     Budget.deleteMany({ userId }),
     SavingsGoal.deleteMany({ userId }),
     Subscription.deleteMany({ userId }),
@@ -641,6 +643,7 @@ const deleteAccount = asyncHandler(async (req, res) => {
 
   if (ownedWalletIds.length > 0) {
     deletionTasks.push(Transaction.deleteMany({ walletId: { $in: ownedWalletIds } }));
+    deletionTasks.push(DeletedTransaction.deleteMany({ walletId: { $in: ownedWalletIds } }));
   }
   if (ownedWalletTransactionIds.length > 0) {
     deletionTasks.push(TransactionActivity.deleteMany({ transactionId: { $in: ownedWalletTransactionIds } }));

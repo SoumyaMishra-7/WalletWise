@@ -1,5 +1,3 @@
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-const mongoose = require('mongoose');
 const { processBillReminders, processRecurringTransactions } = require('../worker');
 const Subscription = require('../models/Subscription');
 const Transaction = require('../models/Transactions');
@@ -11,21 +9,15 @@ jest.mock('../utils/mailer', () => ({
 }));
 const mailerContext = require('../utils/mailer');
 
-let mongoServer;
 jest.setTimeout(60000);
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
     await User.createCollection();
     await Subscription.createCollection();
     await Transaction.createCollection();
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
     mockdate.reset();
 });
 

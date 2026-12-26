@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transactions');
+const DeletedTransaction = require('../models/DeletedTransaction');
 const User = require('../models/User');
 const Wallet = require('../models/Wallet');
 
@@ -450,6 +451,64 @@ const updateTransaction = catchAsync(async (req, res) => {
   });
 });
 
+// Delete and undo change both the transaction record and a balance. They must
+// commit together, so unlike the legacy single-document helpers, these paths
+// never fall back to non-transactional writes.
+const UNDO_WINDOW_MS = 15 * 60 * 1000;
+const withDeletionTransaction = async (operation) => {
+  await Promise.all([DeletedTransaction.init(), TransactionActivity.init()]);
+  try {
+    // The MongoDB driver may return commit metadata instead of the callback
+    // value. Return the successful attempt's actual transaction document.
+    let result;
+    await mongoose.connection.transaction(async (session) => {
+      result = await operation(session);
+    });
+    return result;
+  } catch (error) {
+    if (error.code === 20 && error.message.includes('Transaction numbers are only allowed')) {
+      throw new AppError('Delete and undo require a MongoDB replica set', 503);
+    }
+    throw error;
+  }
+};
+
+// Only trusted persisted values determine the adjustment. Validate them
+// defensively to avoid applying a corrupt historical record to a balance.
+const transactionBalanceChange = (transaction) => {
+  if (!['income', 'expense'].includes(transaction.type) ||
+      !Number.isFinite(transaction.amount) || transaction.amount < 0) {
+    throw new AppError('Invalid stored transaction', 409);
+  }
+  return transaction.type === 'income' ? transaction.amount : -transaction.amount;
+};
+
+const adjustOriginalBalance = async (transaction, userId, balanceChange, session) => {
+  const isShared = Boolean(transaction.walletId);
+  const model = isShared ? Wallet : User;
+  const balanceField = isShared ? 'balance' : 'walletBalance';
+  const query = isShared
+    ? { _id: transaction.walletId, 'members.user': userId }
+    : { _id: userId };
+
+  // Membership can be revoked between deletion and restoration. Check it in
+  // the same database transaction that updates the balance.
+  const access = await model.exists(query).session(session);
+  if (!access) {
+    throw new AppError(isShared ? 'Wallet not found or access denied' : 'User not found', isShared ? 403 : 404);
+  }
+  if (STRICT_MODE && balanceChange < 0) {
+    query[balanceField] = { $gte: Math.abs(balanceChange) };
+  }
+
+  const updated = await model.findOneAndUpdate(
+    query, { $inc: { [balanceField]: balanceChange } }, { session, new: true }
+  );
+  if (!updated) {
+    throw new AppError('Insufficient funds to adjust the transaction balance', 400);
+  }
+};
+
 // ================= DELETE =================
 const deleteTransaction = catchAsync(async (req, res) => {
   const { id } = req.params;
@@ -459,57 +518,24 @@ const deleteTransaction = catchAsync(async (req, res) => {
     throw new AppError('Invalid transaction ID format', 400);
   }
 
-  const transaction = await Transaction.findOne({ _id: id, userId });
-
-  if (!transaction) {
-    throw new AppError('Transaction not found', 404);
-  }
-
-  const balanceChange =
-    transaction.type === 'income'
-      ? -transaction.amount
-      : transaction.amount;
-
-  if (transaction.walletId) {
-    const query = { _id: transaction.walletId };
-    if (STRICT_MODE && balanceChange < 0) {
-      query.balance = { $gte: Math.abs(balanceChange) };
+  const transaction = await withDeletionTransaction(async (session) => {
+    const original = await Transaction.findOneAndDelete({ _id: id, userId }, { session }).lean();
+    if (!original) {
+      throw new AppError('Transaction not found', 404);
     }
-    const updatedWallet = await Wallet.findOneAndUpdate(query, {
-      $inc: { balance: balanceChange }
-    });
-    if (!updatedWallet) {
-      throw new AppError('Cannot delete income transaction: Insufficient funds in shared wallet to cover deduction', 400);
-    }
-  } else {
-    const query = { _id: userId };
-    if (STRICT_MODE && balanceChange < 0) {
-      query.walletBalance = { $gte: Math.abs(balanceChange) };
-    }
-    const updatedUser = await User.findOneAndUpdate(query, {
-      $inc: { walletBalance: balanceChange }
-    });
-    if (!updatedUser) {
-      throw new AppError('Cannot delete income transaction: Insufficient personal funds to cover deduction', 400);
-    }
-  }
 
-  try {
-    await Transaction.findByIdAndDelete(id);
-  } catch(e) {
-    // revert
-    if (transaction.walletId) {
-      await require('../models/Wallet').findByIdAndUpdate(transaction.walletId, { $inc: { balance: -balanceChange } });
-    } else {
-      await User.findByIdAndUpdate(userId, { $inc: { walletBalance: -balanceChange } });
-    }
-    throw e;
-  }
-
-  await logTransactionActivity({
-    userId,
-    transactionId: transaction._id,
-    action: "DELETED"
+    await adjustOriginalBalance(original, userId, -transactionBalanceChange(original), session);
+    await DeletedTransaction.create([{
+      _id: original._id,
+      userId: original.userId,
+      walletId: original.walletId || null,
+      transaction: original,
+      expiresAt: new Date(Date.now() + UNDO_WINDOW_MS)
+    }], { session });
+    await TransactionActivity.create([{
+      userId, transactionId: original._id, action: 'DELETED'
+    }], { session });
+    return original;
   });
 
   res.json({
@@ -555,53 +581,41 @@ const skipNextOccurrence = catchAsync(async (req, res) => {
 
 // ================= UNDO TRANSACTION =================
 const undoTransaction = catchAsync(async (req, res) => {
+  const { id } = req.params;
   const userId = req.userId;
-  const { deletedTransaction } = req.body;
 
-  if (!deletedTransaction) {
-    throw new AppError('No transaction data provided for undo', 400);
+  if (!isValidObjectId(id)) {
+    throw new AppError('Invalid transaction ID format', 400);
   }
 
-  const balanceChange =
-    deletedTransaction.type === 'income'
-      ? deletedTransaction.amount
-      : -deletedTransaction.amount;
+  const restored = await withDeletionTransaction(async (session) => {
+    // Ignore request body contents entirely. The path ID selects an unexpired
+    // snapshot owned by this user; consuming it is atomic and prevents replay.
+    const snapshot = await DeletedTransaction.findOneAndDelete({
+      _id: id, userId, expiresAt: { $gt: new Date() }
+    }, { session }).lean();
+    if (!snapshot) {
+      throw new AppError('Deleted transaction not found or undo window expired', 404);
+    }
 
-  const query = { _id: userId };
-  if (STRICT_MODE && balanceChange < 0) {
-    query.walletBalance = { $gte: Math.abs(balanceChange) };
-  }
+    const original = snapshot.transaction;
+    await adjustOriginalBalance(original, userId, transactionBalanceChange(original), session);
 
-  const updatedUser = await User.findOneAndUpdate(query, {
-    $inc: { walletBalance: balanceChange }
-  });
+    // Restore the actual BSON document, including its ID, timestamps, recurring
+    // and encryption metadata, rather than reconstructing selected fields.
+    try {
+      await Transaction.collection.insertOne(original, { session });
+    } catch (error) {
+      if (error.code === 11000) {
+        throw new AppError('Transaction is already active', 409);
+      }
+      throw error;
+    }
 
-  if (!updatedUser) {
-    throw new AppError('Cannot undo expense: Insufficient personal funds', 400);
-  }
-
-  const restored = new Transaction({
-    userId,
-    type: deletedTransaction.type,
-    amount: deletedTransaction.amount,
-    category: deletedTransaction.category,
-    description: deletedTransaction.description,
-    paymentMethod: deletedTransaction.paymentMethod,
-    mood: deletedTransaction.mood,
-    date: deletedTransaction.date || new Date()
-  });
-
-  try {
-    await restored.save();
-  } catch(e) {
-    await User.findByIdAndUpdate(userId, { $inc: { walletBalance: -balanceChange } });
-    throw e;
-  }
-
-  await logTransactionActivity({
-    userId,
-    transactionId: restored._id,
-    action: "RESTORED"
+    await TransactionActivity.create([{
+      userId, transactionId: original._id, action: 'RESTORED'
+    }], { session });
+    return original;
   });
 
   res.json({
