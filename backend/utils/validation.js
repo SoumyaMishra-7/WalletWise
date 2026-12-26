@@ -8,7 +8,9 @@ const mongoose = require('mongoose');
  */
 const isValidObjectId = (id) => {
     if (!id || typeof id !== 'string') return false;
-    return mongoose.Types.ObjectId.isValid(id);
+    // HTTP identifiers must be canonical 24-character hexadecimal strings.
+    // ObjectId.isValid also accepts some 12-byte strings in Mongoose 7.
+    return mongoose.isObjectIdOrHexString(id);
 };
 
 module.exports = {
