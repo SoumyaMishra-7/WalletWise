@@ -3,8 +3,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { formatCurrency as formatMoney } from '../utils/currency';
 import { DashboardSkeleton } from './SkeletonLoader';
 import './dashboard.css';
+import { useWorkspace } from '../context/WorkspaceContext';
+import { getWorkspaceMetrics } from '../utils/workspaceMetrics';
+import WorkspaceSwitcher from './WorkspaceSwitcher';
+import WorkspaceFocus from './WorkspaceFocus';
 import GuidedTour from './GuidedTour';
 import AddExpense from '../pages/AddExpense';
 import AddIncome from '../pages/AddIncome';
@@ -56,6 +61,7 @@ ChartJS.register(
 );
 
 const Dashboard = () => {
+  const { isCorporate } = useWorkspace();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
@@ -640,9 +646,7 @@ const Dashboard = () => {
       tooltip: {
         callbacks: {
           label: function (context) {
-            const currency = user?.currency || 'USD';
-            const locale = currency === 'INR' ? 'en-IN' : 'en-US';
-            return context.dataset.label + ': ' + new Intl.NumberFormat(locale, { style: 'currency', currency }).format(context.raw);
+            return context.dataset.label + ': ' + formatMoney(context.raw, user?.currency);
           }
         }
       }
@@ -675,14 +679,7 @@ const Dashboard = () => {
         ticks: {
           color: "#64748b",
           callback: function (value) {
-            const currency = user?.currency || 'USD';
-            const locale = currency === 'INR' ? 'en-IN' : 'en-US';
-            return new Intl.NumberFormat(locale, {
-              style: 'currency',
-              currency: currency,
-              minimumFractionDigits: 0,
-              maximumFractionDigits: 0
-            }).format(value);
+            return formatMoney(value, user?.currency, { minimumFractionDigits: 0, maximumFractionDigits: 0 });
           }
         }
       },
@@ -699,13 +696,7 @@ const Dashboard = () => {
 
   // ============ UTILITIES ============
   const formatCurrency = (amount) => {
-    const currency = user?.currency || 'USD';
-    const locale = currency === 'INR' ? 'en-IN' : 'en-US';
-    return new Intl.NumberFormat(locale, {
-      style: 'currency',
-      currency: currency,
-      minimumFractionDigits: 0
-    }).format(amount);
+    return formatMoney(amount, user?.currency, { minimumFractionDigits: 0 });
   };
 
   const formatTransactionDate = (dateString) => {
@@ -734,19 +725,42 @@ const Dashboard = () => {
         : activeStats.budgetUsedPercentage >= 75
           ? "You are entering the caution zone this month."
           : "Safe-to-spend room is healthy for the month.";
-  const heroPulseItems = [
+  const workspaceMetrics = getWorkspaceMetrics(activeStats, todayDate);
+  const heroPulseItems = isCorporate ? [
     {
       id: "income",
-      label: "Income Landed",
+      label: "Monthly Income",
+      value: formatCurrency(activeStats.incomeThisMonth),
+      meta: "Recorded this month",
+      tone: "good",
+    },
+    {
+      id: "cashflow",
+      label: "Net Cash Flow",
+      value: formatCurrency(workspaceMetrics.cashFlow),
+      meta: "Income less expenses",
+      tone: "cool",
+    },
+    {
+      id: "savings-rate",
+      label: "Savings Rate",
+      value: workspaceMetrics.savingsRate === null ? "Not available" : workspaceMetrics.savingsRate.toFixed(1) + "%",
+      meta: "Based on monthly income",
+      tone: "warm",
+    },
+  ] : [
+    {
+      id: "income",
+      label: "Income & Allowance",
       value: formatCurrency(activeStats.incomeThisMonth),
       meta: "Captured this month",
       tone: "good",
     },
     {
       id: "pace",
-      label: "Daily Spend Pace",
-      value: `${formatCurrency(dailyPaceValue)}/day`,
-      meta: "Based on this month so far",
+      label: "Daily Allowance",
+      value: workspaceMetrics.dailyAllowance === null ? "Set a budget" : `${formatCurrency(workspaceMetrics.dailyAllowance)}/day`,
+      meta: "Remaining budget divided by days left",
       tone: "cool",
     },
     {
@@ -757,7 +771,15 @@ const Dashboard = () => {
       tone: "warm",
     },
   ];
-  const quickActions = [
+  const quickActions = isCorporate ? [
+    { id: "salary", title: "Record Income", description: "Log salary, freelance earnings and other income.", icon: FaHandHoldingUsd, iconTone: "green", eyebrow: "Cash inflow", onClick: () => setShowAddIncomeModal(true) },
+    { id: "expense", title: "Record Expense", description: "Track everyday and work-related spending.", icon: FaMoneyBillWave, iconTone: "blue", eyebrow: "Cash outflow", onClick: () => setShowAddExpenseModal(true) },
+    { id: "budget", title: "Monthly Budget", description: "Allocate funds and monitor your monthly plan.", icon: FaChartLine, iconTone: "orange", eyebrow: "Financial planning", onClick: () => setShowSetBudgetModal(true) },
+    { id: "subscriptions", title: "Bills & Subscriptions", description: "Review recurring commitments and upcoming payments.", icon: FaCalendarAlt, iconTone: "teal", eyebrow: "Commitments", onClick: () => navigate("/subscriptions") },
+    { id: "reports", title: "Financial Reports", description: "Review spending patterns and monthly performance.", icon: FaChartBar, iconTone: "teal", eyebrow: "Analysis", onClick: () => navigate("/reports") },
+    { id: "wallets", title: "Shared Wallets", description: "Manage shared expenses with your household or colleagues.", icon: FaWallet, iconTone: "blue", eyebrow: "Collaboration", onClick: () => navigate("/wallets") },
+    { id: "goals", title: "Savings Goals", description: "Plan emergency funds and longer-term milestones.", icon: FaBullseye, iconTone: "purple", eyebrow: "Future planning", onClick: handleOpenGoals },
+  ] : [
     {
       id: "expense",
       title: "Add Expense",
@@ -770,7 +792,7 @@ const Dashboard = () => {
     {
       id: "income",
       title: "Add Income",
-      description: "Record salary, allowance, freelance, or side-hustle cash.",
+      description: "Record pocket money, stipends, gifts or freelance income.",
       icon: FaHandHoldingUsd,
       iconTone: "green",
       eyebrow: "Grow balance",
@@ -778,8 +800,8 @@ const Dashboard = () => {
     },
     {
       id: "budget",
-      title: "Set Budget",
-      description: "Shape a monthly plan with clear limits and breathing room.",
+      title: "Campus Budget",
+      description: "Plan food, transport, books and everyday campus expenses.",
       icon: FaChartLine,
       iconTone: "orange",
       eyebrow: "Control the month",
@@ -806,7 +828,7 @@ const Dashboard = () => {
     {
       id: "reports",
       title: "View Reports",
-      description: "Open the full visual breakdown of your financial story.",
+      description: "Understand where your allowance goes.",
       icon: FaChartBar,
       iconTone: "teal",
       eyebrow: "Read the trends",
@@ -814,13 +836,20 @@ const Dashboard = () => {
     },
   ];
 
+  if (!isCorporate) {
+    quickActions.push(
+      { id: "mood", title: "Mood Insights", description: "Notice how feelings influence everyday purchases.", icon: FaBrain, iconTone: "pink", eyebrow: "Know yourself", onClick: () => navigate("/mood-insight") },
+      { id: "rewards", title: "Money Habits", description: "Track your streak and celebrate consistent progress.", icon: FaTrophy, iconTone: "orange", eyebrow: "Stay consistent", onClick: () => navigate("/gamification") }
+    );
+  }
+
   // ============ RENDERING ============
   if (loading) {
     return <DashboardSkeleton />;
   }
 
   return (
-    <div className="dashboard">
+    <div className={`dashboard workspace-dashboard workspace-${isCorporate ? "corporate" : "student"}`}>
       {/* Mobile Menu Overlay */}
       {isMobileMenuOpen && (
         <div
@@ -945,7 +974,7 @@ const Dashboard = () => {
                 }}
               >
                 <FaBrain />
-                <span>AI Insights</span>
+                <span>{isCorporate ? "Spending Analysis" : "AI Insights"}</span>
               </button>
 
               <button
@@ -957,7 +986,7 @@ const Dashboard = () => {
                 }}
               >
                 <FaMagic />
-                <span>Decision Helper</span>
+                <span>{isCorporate ? "Purchase Review" : "Decision Helper"}</span>
               </button>
 
               <button
@@ -1173,6 +1202,7 @@ const Dashboard = () => {
 
       {/* Main Content Area */}
       <div className="dashboard-content" data-tour="dashboard-header">
+        <WorkspaceSwitcher />
         {/* Dashboard Header with Greeting and Actions */}
         <div className="dashboard-header-area">
           <div className="hero-panel">
@@ -1180,8 +1210,8 @@ const Dashboard = () => {
             <div className="hero-orb hero-orb-two" aria-hidden="true"></div>
 
             <div className="dashboard-header-left">
-              <span className="section-eyebrow">Financial Command Center</span>
-              <h1 className="dashboard-title">Dashboard</h1>
+              <span className="section-eyebrow">{isCorporate ? "Personal Finance · Professional" : "Campus Money · Student"}</span>
+              <h1 className="dashboard-title">{isCorporate ? "Finance Overview" : "Student Dashboard"}</h1>
               <div className="greeting-section">
                 <h2 className="greeting-text">
                   Good {timeOfDay},{" "}
@@ -1191,8 +1221,9 @@ const Dashboard = () => {
                 </h2>
 
                 <p className="hero-description">
-                  Everything important is staged here: momentum, pressure points,
-                  and the next move that keeps your month in control.
+                  {isCorporate
+                    ? "Track your monthly income, expenses, recurring bills and savings with a focused professional workspace."
+                    : "Make your allowance last longer, build good money habits and save for the things that matter."}
                 </p>
 
                 <p className="current-date">
@@ -1214,7 +1245,7 @@ const Dashboard = () => {
 
             <div className="dashboard-header-right">
               <div className="hero-spotlight-card">
-                <span className="spotlight-kicker">Live Budget Pulse</span>
+                <span className="spotlight-kicker">{isCorporate ? "Monthly Budget Status" : "Allowance & Budget Check"}</span>
                 <div className={`spotlight-badge ${budgetStatusTone}`}>
                   {activeStats.monthlyBudget > 0
                     ? `${Math.round(activeStats.budgetUsedPercentage)}% used`
@@ -1223,8 +1254,8 @@ const Dashboard = () => {
                 <p className="spotlight-copy">{budgetStatusCopy}</p>
                 <div className="spotlight-metrics">
                   <div>
-                    <span>Safe to Spend</span>
-                    <strong>{formatCurrency(Math.max(activeStats.budgetLeft, 0))}</strong>
+                    <span>{isCorporate ? "Budget Remaining" : "Safe to Spend"}</span>
+                    <strong>{workspaceMetrics.budgetRemaining === null ? "Not set" : formatCurrency(workspaceMetrics.budgetRemaining)}</strong>
                   </div>
                   <div>
                     <span>Total Budget</span>
@@ -1304,6 +1335,14 @@ const Dashboard = () => {
             </div>
           </div>
         </div>
+
+        <WorkspaceFocus
+          metrics={workspaceMetrics}
+          formatCurrency={formatCurrency}
+          onBudget={() => setShowSetBudgetModal(true)}
+          navigate={navigate}
+          isDemo={showDemoData}
+        />
 
         {/* Quick Stats */}
         {refreshing && <div className="stats-overlay">Updating...</div>}
@@ -1434,11 +1473,11 @@ const Dashboard = () => {
         <div className="quick-actions-section" data-tour="quick-actions">
           <div className="section-heading-row">
             <div>
-              <span className="section-eyebrow">Move Fast</span>
+              <span className="section-eyebrow">{isCorporate ? "FINANCIAL MANAGEMENT" : "EVERYDAY MONEY TOOLS"}</span>
               <h2 className="section-title">Quick Actions</h2>
             </div>
             <p className="section-description">
-              High-frequency actions designed to keep your financial flow frictionless.
+              {isCorporate ? "Manage your monthly obligations, cash flow and future plans." : "Everything you need to handle campus spending and grow healthy money habits."}
             </p>
           </div>
           <div className="quick-actions-grid">
