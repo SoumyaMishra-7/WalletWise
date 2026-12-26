@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transactions');
 const User = require('../models/User');
+const Wallet = require('../models/Wallet');
 
 const STRICT_MODE = process.env.STRICT_WALLET_BALANCE === "true";
 const { z } = require('zod');
@@ -16,6 +17,17 @@ const { escapeRegex } = require('../utils/helpers');
 // Local development fallback (no MongoDB replica set)
 const withTransaction = async (operation) => {
   return await operation(null);
+};
+
+// Returns the date following `from` for a recurrence interval, or null if the
+// interval is not recognised.
+const getNextExecutionDate = (from, interval) => {
+  const next = new Date(from);
+  if (interval === "daily") next.setDate(next.getDate() + 1);
+  else if (interval === "weekly") next.setDate(next.getDate() + 7);
+  else if (interval === "monthly") next.setMonth(next.getMonth() + 1);
+  else return null;
+  return next;
 };
 
 const transactionSchema = z.object({
@@ -71,6 +83,27 @@ const addTransaction = catchAsync(async (req, res, next) => {
     encryptedData
   } = parsed.data;
 
+  if (walletId) {
+    if (!isValidObjectId(walletId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid wallet ID format'
+      });
+    }
+
+    const wallet = await Wallet.findOne({
+      _id: walletId,
+      'members.user': userId
+    });
+
+    if (!wallet) {
+      return res.status(403).json({
+        success: false,
+        message: 'Wallet not found or access denied'
+      });
+    }
+  }
+
   // Duplicate Detection (24 hour window)
   const duplicateWindow = 24 * 60 * 60 * 1000;
   const sinceDate = new Date(Date.now() - duplicateWindow);
@@ -102,6 +135,41 @@ const addTransaction = catchAsync(async (req, res, next) => {
       nextExecutionDate = now;
     }
 
+    const balanceChange = type === 'income' ? amount : -amount;
+
+    if (walletId) {
+      // Conditional atomic update
+      const query = { _id: walletId };
+      if (STRICT_MODE && balanceChange < 0) {
+        query.balance = { $gte: Math.abs(balanceChange) };
+      }
+      
+      const updatedWallet = await require('../models/Wallet').findOneAndUpdate(
+        query,
+        { $inc: { balance: balanceChange } },
+        { session, new: true }
+      );
+
+      if (!updatedWallet) {
+        throw new AppError('Insufficient funds in shared wallet or wallet not found', 400);
+      }
+    } else {
+      const query = { _id: userId };
+      if (STRICT_MODE && balanceChange < 0) {
+        query.walletBalance = { $gte: Math.abs(balanceChange) };
+      }
+
+      const updatedUser = await User.findOneAndUpdate(
+        query,
+        { $inc: { walletBalance: balanceChange } },
+        { session, new: true }
+      );
+
+      if (!updatedUser) {
+        throw new AppError('Insufficient personal funds or user not found', 400);
+      }
+    }
+
     const transaction = new Transaction({
       userId,
       type,
@@ -121,26 +189,6 @@ const addTransaction = catchAsync(async (req, res, next) => {
     });
 
     await transaction.save({ session });
-
-    // Update balance
-    const balanceChange = type === 'income' ? amount : -amount;
-
-    if (walletId) {
-      // Update shared wallet balance
-      const Wallet = require('../models/Wallet');
-      await Wallet.findByIdAndUpdate(
-        walletId,
-        { $inc: { balance: balanceChange } },
-        { session }
-      );
-    } else {
-      // Update personal balance
-      await User.findByIdAndUpdate(
-        userId,
-        { $inc: { walletBalance: balanceChange } },
-        { session }
-      );
-    }
 
     // Log Activity
     await logTransactionActivity({
@@ -206,55 +254,101 @@ const getAllTransactions = catchAsync(async (req, res) => {
     query.walletId = null; // Only personal transactions
   }
 
-  // Process recurring transactions
-  // For simplicity, recurring transactions are currently bound to personal userId.
-  // If we want recurring inside shared wallets, we'll need to expand this query.
-  const recurringTransactions = await Transaction.find({
-    userId,
-    isRecurring: true,
-    nextExecutionDate: { $lte: new Date() },
-    walletId: null // Process only personal recurring transactions for now
-  });
+  // Process due recurring transactions.
+  //
+  // Each occurrence is claimed with a compare-and-set on nextExecutionDate:
+  // the schedule is advanced to its real next date *before* the occurrence is
+  // executed, so two concurrent requests can never execute the same occurrence.
+  // If executing fails (e.g. insufficient funds in STRICT mode, validation
+  // error), the claim is rolled back so the occurrence stays due, the item is
+  // skipped for the rest of this request, and the listing still succeeds.
+  const now = new Date();
+  const failedRecurringIds = [];
 
-  for (const rt of recurringTransactions) {
-    await withTransaction(async (session) => {
+  while (true) {
+    const candidate = await Transaction.findOne({
+      _id: { $nin: failedRecurringIds },
+      userId,
+      isRecurring: true,
+      nextExecutionDate: { $lte: now },
+      walletId: null,
+    }).sort({ nextExecutionDate: 1 });
 
-      const newTransaction = new Transaction({
-        userId: rt.userId,
-        type: rt.type,
-        amount: rt.amount,
-        category: rt.category,
-        description: rt.description,
-        paymentMethod: rt.paymentMethod,
-        mood: rt.mood,
-        date: new Date()
+    if (!candidate) break;
+
+    const dueDate = candidate.nextExecutionDate;
+    const nextDate = getNextExecutionDate(dueDate, candidate.recurringInterval);
+
+    if (!nextDate) {
+      // Misconfigured recurrence (unknown interval) - never loop on it.
+      failedRecurringIds.push(candidate._id);
+      continue;
+    }
+
+    // Atomic claim: only succeeds if nobody else advanced this occurrence.
+    const rt = await Transaction.findOneAndUpdate(
+      { _id: candidate._id, nextExecutionDate: dueDate },
+      { $set: { nextExecutionDate: nextDate } },
+      { new: false }
+    );
+
+    if (!rt) continue; // lost the race to a concurrent request
+
+    try {
+      await withTransaction(async (session) => {
+        const balanceChange = rt.type === 'income' ? rt.amount : -rt.amount;
+
+        const userQuery = { _id: rt.userId };
+        if (STRICT_MODE && balanceChange < 0) {
+          userQuery.walletBalance = { $gte: Math.abs(balanceChange) };
+        }
+
+        const updatedUser = await User.findOneAndUpdate(
+          userQuery,
+          { $inc: { walletBalance: balanceChange } },
+          { session, new: true }
+        );
+
+        if (!updatedUser) {
+          throw new AppError('Insufficient personal funds to process recurring transaction', 400);
+        }
+
+        const newTransaction = new Transaction({
+          userId: rt.userId,
+          type: rt.type,
+          amount: rt.amount,
+          category: rt.category,
+          description: rt.description,
+          paymentMethod: rt.paymentMethod,
+          mood: rt.mood,
+          date: new Date()
+        });
+
+        try {
+          await newTransaction.save({ session });
+        } catch (error) {
+          // Revert balance change
+          await User.findByIdAndUpdate(rt.userId, { $inc: { walletBalance: -balanceChange } }, { session });
+          throw error;
+        }
+
+        await logTransactionActivity({
+          userId: rt.userId,
+          transactionId: newTransaction._id,
+          action: "CREATED"
+        });
       });
-
-      await newTransaction.save({ session });
-
-      const balanceChange = rt.type === 'income' ? rt.amount : -rt.amount;
-
-      await User.findByIdAndUpdate(
-        rt.userId,
-        { $inc: { walletBalance: balanceChange } },
-        { session }
+    } catch (error) {
+      // Roll the claim back (only if nobody changed the schedule since) so the
+      // occurrence is retried on a later request instead of being lost, and do
+      // not let one failing recurring item break the whole transactions list.
+      await Transaction.updateOne(
+        { _id: rt._id, nextExecutionDate: nextDate },
+        { $set: { nextExecutionDate: dueDate } }
       );
-
-      await logTransactionActivity({
-        userId: rt.userId,
-        transactionId: newTransaction._id,
-        action: "CREATED"
-      });
-
-      let nextDate = new Date(rt.nextExecutionDate);
-
-      if (rt.recurringInterval === "daily") nextDate.setDate(nextDate.getDate() + 1);
-      else if (rt.recurringInterval === "weekly") nextDate.setDate(nextDate.getDate() + 7);
-      else if (rt.recurringInterval === "monthly") nextDate.setMonth(nextDate.getMonth() + 1);
-
-      rt.nextExecutionDate = nextDate;
-      await rt.save({ session });
-    });
+      failedRecurringIds.push(rt._id);
+      console.error(`Recurring transaction ${rt._id} skipped: ${error.message}`);
+    }
   }
 
   if (type && type !== 'all') query.type = type;
@@ -270,12 +364,15 @@ const getAllTransactions = catchAsync(async (req, res) => {
   }
 
   if (search) {
-    const regex = new RegExp(search, 'i');
+    // Escape regex metacharacters so user input is treated as a literal
+    // substring, preventing regex-injection and ReDoS via crafted patterns.
+    const escaped = String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
     query.$or = [{ description: regex }, { category: regex }];
   }
 
-  const pageNum = parseInt(page);
-  const limitNum = parseInt(limit);
+  const pageNum = Math.max(1, parseInt(page) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 10));
   const skip = (pageNum - 1) * limitNum;
 
   let sortOptions = { date: -1 };
@@ -325,8 +422,29 @@ const updateTransaction = catchAsync(async (req, res) => {
 
   const updateData = parsed.data;
 
+  // Compute old contribution to wallet balance before mutating the document
+  const oldBalanceEffect = oldTransaction.type === 'income'
+    ? oldTransaction.amount
+    : -oldTransaction.amount;
+
   Object.assign(oldTransaction, updateData);
   await oldTransaction.save();
+
+  // Recompute new balance effect and apply the difference
+  const newBalanceEffect = oldTransaction.type === 'income'
+    ? oldTransaction.amount
+    : -oldTransaction.amount;
+
+  const balanceDelta = newBalanceEffect - oldBalanceEffect;
+
+  if (balanceDelta !== 0) {
+    if (oldTransaction.walletId) {
+      const Wallet = require('../models/Wallet');
+      await Wallet.findByIdAndUpdate(oldTransaction.walletId, { $inc: { balance: balanceDelta } });
+    } else {
+      await User.findByIdAndUpdate(userId, { $inc: { walletBalance: balanceDelta } });
+    }
+  }
 
   await logTransactionActivity({
     userId,
@@ -351,7 +469,7 @@ const deleteTransaction = catchAsync(async (req, res) => {
     throw new AppError('Invalid transaction ID format', 400);
   }
 
-  const transaction = await Transaction.findOneAndDelete({ _id: id, userId });
+  const transaction = await Transaction.findOne({ _id: id, userId });
 
   if (!transaction) {
     throw new AppError('Transaction not found', 404);
@@ -363,14 +481,39 @@ const deleteTransaction = catchAsync(async (req, res) => {
       : transaction.amount;
 
   if (transaction.walletId) {
-    const Wallet = require('../models/Wallet');
-    await Wallet.findByIdAndUpdate(transaction.walletId, {
+    const query = { _id: transaction.walletId };
+    if (STRICT_MODE && balanceChange < 0) {
+      query.balance = { $gte: Math.abs(balanceChange) };
+    }
+    const updatedWallet = await Wallet.findOneAndUpdate(query, {
       $inc: { balance: balanceChange }
     });
+    if (!updatedWallet) {
+      throw new AppError('Cannot delete income transaction: Insufficient funds in shared wallet to cover deduction', 400);
+    }
   } else {
-    await User.findByIdAndUpdate(userId, {
+    const query = { _id: userId };
+    if (STRICT_MODE && balanceChange < 0) {
+      query.walletBalance = { $gte: Math.abs(balanceChange) };
+    }
+    const updatedUser = await User.findOneAndUpdate(query, {
       $inc: { walletBalance: balanceChange }
     });
+    if (!updatedUser) {
+      throw new AppError('Cannot delete income transaction: Insufficient personal funds to cover deduction', 400);
+    }
+  }
+
+  try {
+    await Transaction.findByIdAndDelete(id);
+  } catch(e) {
+    // revert
+    if (transaction.walletId) {
+      await require('../models/Wallet').findByIdAndUpdate(transaction.walletId, { $inc: { balance: -balanceChange } });
+    } else {
+      await User.findByIdAndUpdate(userId, { $inc: { walletBalance: -balanceChange } });
+    }
+    throw e;
   }
 
   await logTransactionActivity({
@@ -429,6 +572,24 @@ const undoTransaction = catchAsync(async (req, res) => {
     throw new AppError('No transaction data provided for undo', 400);
   }
 
+  const balanceChange =
+    deletedTransaction.type === 'income'
+      ? deletedTransaction.amount
+      : -deletedTransaction.amount;
+
+  const query = { _id: userId };
+  if (STRICT_MODE && balanceChange < 0) {
+    query.walletBalance = { $gte: Math.abs(balanceChange) };
+  }
+
+  const updatedUser = await User.findOneAndUpdate(query, {
+    $inc: { walletBalance: balanceChange }
+  });
+
+  if (!updatedUser) {
+    throw new AppError('Cannot undo expense: Insufficient personal funds', 400);
+  }
+
   const restored = new Transaction({
     userId,
     type: deletedTransaction.type,
@@ -440,16 +601,12 @@ const undoTransaction = catchAsync(async (req, res) => {
     date: deletedTransaction.date || new Date()
   });
 
-  await restored.save();
-
-  const balanceChange =
-    restored.type === 'income'
-      ? restored.amount
-      : -restored.amount;
-
-  await User.findByIdAndUpdate(userId, {
-    $inc: { walletBalance: balanceChange }
-  });
+  try {
+    await restored.save();
+  } catch(e) {
+    await User.findByIdAndUpdate(userId, { $inc: { walletBalance: -balanceChange } });
+    throw e;
+  }
 
   await logTransactionActivity({
     userId,
