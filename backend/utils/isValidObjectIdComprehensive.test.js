@@ -11,6 +11,7 @@ describe('isValidObjectId — comprehensive validation', () => {
     it('accepts known valid hex ObjectId', () => {
       expect(isValidObjectId('507f1f77bcf86cd799439011')).toBe(true);
       expect(isValidObjectId('507f191e810c19729de860ea')).toBe(true);
+      expect(isValidObjectId('507F1F77BCF86CD799439011')).toBe(true);
     });
   });
 
@@ -28,16 +29,32 @@ describe('isValidObjectId — comprehensive validation', () => {
       expect(isValidObjectId('507f1f77bcf86cd79943901z')).toBe(false);
     });
 
-    it('rejects object (prototype pollution vector)', () => {
-      expect(isValidObjectId({ $gt: '' } as unknown as string)).toBe(false);
+    it('rejects a non-string query object', () => {
+      expect(isValidObjectId({ $gt: '' })).toBe(false);
+    });
+
+    it('rejects 12-byte strings that Mongoose would otherwise coerce', () => {
+      expect(isValidObjectId('abcdefghijkl')).toBe(false);
+      expect(isValidObjectId('123456789012')).toBe(false);
+    });
+
+    it('rejects null, undefined, empty strings and numbers', () => {
+      expect(isValidObjectId(null)).toBe(false);
+      expect(isValidObjectId(undefined)).toBe(false);
+      expect(isValidObjectId('')).toBe(false);
+      expect(isValidObjectId(123)).toBe(false);
+    });
+
+    it('rejects BSON objects, even when they contain a valid ObjectId', () => {
+      expect(isValidObjectId(new mongoose.Types.ObjectId())).toBe(false);
     });
 
     it('rejects array', () => {
-      expect(isValidObjectId(['507f1f77bcf86cd799439011'] as unknown as string)).toBe(false);
+      expect(isValidObjectId(['507f1f77bcf86cd799439011'])).toBe(false);
     });
 
     it('rejects boolean', () => {
-      expect(isValidObjectId(true as unknown as string)).toBe(false);
+      expect(isValidObjectId(true)).toBe(false);
     });
   });
 });
