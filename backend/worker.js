@@ -237,6 +237,7 @@ const initWorker = () => {
 };
 
 module.exports = {
+    escapeHtml,
     initWorker,
     runAllTasks,
     processRecurringTransactions,

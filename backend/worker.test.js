@@ -1,50 +1,62 @@
-// Test escapeHtml function indirectly via the worker's helper
-// We test the escaping behavior since it's directly in the file
+jest.mock('./utils/mailer', () => ({
+    sendEmail: jest.fn().mockResolvedValue({}),
+}));
 
-describe('Worker email template HTML escaping', () => {
-  // Inline the same escapeHtml logic for testing
-  function escapeHtml(value) {
-    const str = String(value == null ? '' : value);
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#x27;');
-  }
+const { escapeHtml, processBillReminders } = require('./worker');
+const { sendEmail } = require('./utils/mailer');
+const User = require('./models/User');
+const Subscription = require('./models/Subscription');
+const mockdate = require('mockdate');
 
-  it('escapes < and > to prevent HTML injection', () => {
-    expect(escapeHtml('<script>alert("xss")</script>')).toBe('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
-  });
+describe('Production email template HTML escaping', () => {
+    afterEach(() => {
+        mockdate.reset();
+        jest.clearAllMocks();
+    });
 
-  it('escapes & ampersand', () => {
-    expect(escapeHtml('AT&T')).toBe('AT&amp;T');
-  });
+    it.each([
+        ['<b>Text</b>', '&lt;b&gt;Text&lt;/b&gt;'],
+        ['AT&T', 'AT&amp;T'],
+        ['name="test"', 'name=&quot;test&quot;'],
+        ["it's", 'it&#x27;s'],
+        [null, ''],
+        [undefined, ''],
+        [0, '0'],
+        ['Monthly subscription ₹10', 'Monthly subscription ₹10'],
+        ['<img data-label="onerror">', '&lt;img data-label=&quot;onerror&quot;&gt;'],
+    ])('escapes %p using the actual production helper', (value, expected) => {
+        expect(escapeHtml(value)).toBe(expected);
+    });
 
-  it('escapes double quotes', () => {
-    expect(escapeHtml('name="test"')).toBe('name=&quot;test&quot;');
-  });
+    it('encodes user-controlled fields in the real reminder email', async () => {
+        mockdate.set(new Date(2024, 0, 1, 10));
+        const user = await User.create({
+            studentId: 'ESCAPE001',
+            email: 'reminder@example.test',
+            fullName: '<b>Student & Friend</b>',
+            notificationPrefs: { billRemindersEnabled: true, reminderDaysBefore: 3 },
+        });
+        await Subscription.create({
+            userId: user._id,
+            name: '<em>Plan "Daily"</em>',
+            category: "<i>Student's budget</i>",
+            currency: '₹',
+            amount: 25,
+            nextDueDate: new Date(2024, 0, 4, 12),
+            isActive: true,
+        });
 
-  it('escapes single quotes', () => {
-    expect(escapeHtml("it's")).toBe('it&#x27;s');
-  });
+        await processBillReminders();
 
-  it('handles null value', () => {
-    expect(escapeHtml(null)).toBe('');
-  });
-
-  it('handles undefined value', () => {
-    expect(escapeHtml(undefined)).toBe('');
-  });
-
-  it('handles normal text unchanged', () => {
-    expect(escapeHtml('Hello World')).toBe('Hello World');
-  });
-
-  it('prevents img onerror injection', () => {
-    const evil = '<img src=x onerror=alert(1)>';
-    const safe = escapeHtml(evil);
-    expect(safe).not.toContain('<img');
-    expect(safe).not.toContain('onerror');
-  });
+        expect(sendEmail).toHaveBeenCalledTimes(1);
+        const email = sendEmail.mock.calls[0][0];
+        expect(email.to).toBe('reminder@example.test');
+        expect(email.html).toContain('&lt;b&gt;Student &amp; Friend&lt;/b&gt;');
+        expect(email.html).toContain('&lt;em&gt;Plan &quot;Daily&quot;&lt;/em&gt;');
+        expect(email.html).toContain('&lt;i&gt;Student&#x27;s budget&lt;/i&gt;');
+        expect(email.html).toContain('₹25');
+        expect(email.html).not.toContain('<b>Student');
+        expect(email.html).not.toContain('<em>Plan');
+        expect(email.html).not.toContain('<i>Student');
+    });
 });
