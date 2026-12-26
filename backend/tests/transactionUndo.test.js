@@ -62,12 +62,14 @@ describe('Atomic transaction deletion and undo', () => {
     it('restores a personal expense from the trusted snapshot, ignoring the submitted body', async () => {
         const original = await makeExpense({ description: 'Original' });
         const before = await Transaction.findById(original.id).lean();
-        await destroy(original.id, owner).expect(200);
+        const deleted = await destroy(original.id, owner).expect(200);
+        expect(deleted.body.deletedTransaction).toEqual(JSON.parse(JSON.stringify(before)));
         expect(await Transaction.findById(original.id)).toBeNull();
         expect(await personalBalance(owner)).toBe(140);
-        await restore(original.id, owner).send({
+        const restored = await restore(original.id, owner).send({
             deletedTransaction: { _id: new mongoose.Types.ObjectId(), amount: 1, type: 'income' }
         }).expect(200);
+        expect(restored.body.transaction).toEqual(JSON.parse(JSON.stringify(before)));
         expect(await Transaction.findById(original.id).lean()).toEqual(before);
         expect(await personalBalance(owner)).toBe(100);
         expect(await DeletedTransaction.findById(original.id)).toBeNull();

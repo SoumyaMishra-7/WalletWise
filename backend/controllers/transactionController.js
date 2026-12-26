@@ -458,7 +458,13 @@ const UNDO_WINDOW_MS = 15 * 60 * 1000;
 const withDeletionTransaction = async (operation) => {
   await Promise.all([DeletedTransaction.init(), TransactionActivity.init()]);
   try {
-    return await mongoose.connection.transaction(operation);
+    // The MongoDB driver may return commit metadata instead of the callback
+    // value. Return the successful attempt's actual transaction document.
+    let result;
+    await mongoose.connection.transaction(async (session) => {
+      result = await operation(session);
+    });
+    return result;
   } catch (error) {
     if (error.code === 20 && error.message.includes('Transaction numbers are only allowed')) {
       throw new AppError('Delete and undo require a MongoDB replica set', 503);
