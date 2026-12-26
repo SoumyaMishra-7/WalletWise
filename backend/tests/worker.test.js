@@ -1,5 +1,3 @@
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
-const mongoose = require('mongoose');
 const { processBillReminders, processRecurringTransactions } = require('../worker');
 const Subscription = require('../models/Subscription');
 const Transaction = require('../models/Transactions');
@@ -11,21 +9,16 @@ jest.mock('../utils/mailer', () => ({
 }));
 const mailerContext = require('../utils/mailer');
 
-let mongoServer;
 jest.setTimeout(60000);
 
 beforeAll(async () => {
-    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const mongoUri = mongoServer.getUri();
-    await mongoose.connect(mongoUri);
+    // The shared Jest fixture in setup.js already owns the database connection.
     await User.createCollection();
     await Subscription.createCollection();
     await Transaction.createCollection();
 });
 
 afterAll(async () => {
-    await mongoose.disconnect();
-    await mongoServer.stop();
     mockdate.reset();
 });
 
@@ -49,6 +42,8 @@ describe('Worker Utility - processBillReminders', () => {
         await user1.save();
         await user2.save();
         await user3.save();
+        expect((await User.findById(user2._id)).notificationPrefs.reminderDaysBefore).toBe(7);
+        expect((await User.findById(user3._id)).notificationPrefs.billRemindersEnabled).toBe(false);
 
         // Sub 1: Due in 3 days (Jan 4) -> should trigger for user 1
         await new Subscription({

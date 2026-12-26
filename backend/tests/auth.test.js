@@ -63,4 +63,29 @@ describe('Authentication Flow', () => {
         expect(res.statusCode).toBe(401);
         expect(res.body).toHaveProperty('success', false);
     });
+
+    it('persists reminder choices through profile updates and returns them on reload', async () => {
+        const registered = await request(app).post('/api/auth/register').send(testUser).expect(201);
+        const token = registered.body.token;
+
+        const updated = await request(app)
+            .put('/api/auth/profile')
+            .set('Authorization', `Bearer ${token}`)
+            .field('billRemindersEnabled', 'false')
+            .field('reminderDaysBefore', '7')
+            .expect(200);
+        expect(updated.body.user.notificationPrefs).toEqual({
+            billRemindersEnabled: false, reminderDaysBefore: 7
+        });
+
+        const profile = await request(app).get('/api/auth/me')
+            .set('Authorization', `Bearer ${token}`).expect(200);
+        expect(profile.body.user.notificationPrefs).toEqual({
+            billRemindersEnabled: false, reminderDaysBefore: 7
+        });
+
+        await request(app).put('/api/auth/profile')
+            .set('Authorization', `Bearer ${token}`)
+            .send({ reminderDaysBefore: 5 }).expect(400);
+    });
 });

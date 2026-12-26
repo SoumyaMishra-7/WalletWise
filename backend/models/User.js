@@ -135,6 +135,12 @@ const userSchema = new mongoose.Schema({
     default: 'light'
   },
 
+  // Preferences used by the bill reminder worker and profile settings.
+  notificationPrefs: {
+    billRemindersEnabled: { type: Boolean, default: true },
+    reminderDaysBefore: { type: Number, enum: [1, 3, 7], default: 3 }
+  },
+
   // Financial Settings
   incomeFrequency: {
     type: String,

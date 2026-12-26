@@ -124,6 +124,10 @@ const safeUser = (user) => ({
   priorities: user.priorities,
   riskTolerance: user.riskTolerance,
   theme: user.theme || 'light',
+  notificationPrefs: {
+    billRemindersEnabled: user.notificationPrefs?.billRemindersEnabled ?? true,
+    reminderDaysBefore: user.notificationPrefs?.reminderDaysBefore ?? 3
+  },
   totalXP: user.totalXP || 0,
   currentStreak: user.currentStreak || 0,
   highestStreak: user.highestStreak || 0,
