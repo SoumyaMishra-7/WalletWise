@@ -1,4 +1,30 @@
 import { XP_AWARDS, LEVELS, BADGES, calculateLevel } from './gamificationConstants';
+import {
+  XP_AWARDS as BACKEND_XP_AWARDS,
+  LEVELS as BACKEND_LEVELS,
+  BADGES as BACKEND_BADGES,
+} from '../../../backend/utils/gamificationConstants';
+
+describe('frontend and backend gamification constants stay in sync', () => {
+  it('uses the same awards and every level threshold and title', () => {
+    expect(XP_AWARDS).toEqual(BACKEND_XP_AWARDS);
+    expect(LEVELS).toEqual(BACKEND_LEVELS);
+  });
+
+  it('uses the same badge IDs and displayed metadata', () => {
+    // The backend alone stores the rule used to award each badge.
+    const publicBackendBadges = BACKEND_BADGES.map(({ id, name, description, icon }) => ({
+      id, name, description, icon,
+    }));
+    expect(BADGES).toEqual(publicBackendBadges);
+  });
+
+  it('has no duplicate badge IDs in either catalog', () => {
+    for (const badges of [BADGES, BACKEND_BADGES]) {
+      expect(new Set(badges.map(({ id }) => id)).size).toBe(badges.length);
+    }
+  });
+});
 
 describe('XP_AWARDS', () => {
   it('TRANSACTION award is 10 XP', () => {
@@ -68,6 +94,22 @@ describe('BADGES', () => {
   it('has FIRST_TRANSACTION badge', () => {
     expect(BADGES.some((b) => b.id === 'FIRST_TRANSACTION')).toBe(true);
   });
+
+  it('has display metadata and stable uppercase IDs for every badge', () => {
+    for (const { id, name, description, icon } of BADGES) {
+      expect(id).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      for (const text of [name, description, icon]) {
+        expect(typeof text).toBe('string');
+        expect(text.trim()).not.toBe('');
+      }
+    }
+  });
+
+  it('sets the XP_500 badge rule at 500 XP while the user is still level 3', () => {
+    const badge = BACKEND_BADGES.find(({ id }) => id === 'XP_500');
+    expect(badge.condition).toEqual({ type: 'XP_MILESTONE', value: 500 });
+    expect(calculateLevel(badge.condition.value).level).toBe(3);
+  });
 });
 
 describe('calculateLevel', () => {
@@ -98,4 +140,26 @@ describe('calculateLevel', () => {
   it('returns correct nextLevelXP for level 1', () => {
     expect(calculateLevel(0).nextLevelXP).toBe(100);
   });
+
+  it.each(BACKEND_LEVELS.slice(1))(
+    'reaches level $level at $requiredXP XP, but not one XP earlier',
+    ({ level, requiredXP, title }) => {
+      expect(calculateLevel(requiredXP - 1).level).toBe(level - 1);
+      expect(calculateLevel(requiredXP)).toMatchObject({ level, title });
+    }
+  );
+
+  it.each([
+    [50, 0, 500, 3],
+    [60, 0, 600, 4],
+    [60, 6, 900, 4],
+    [60, 8, 1000, 5],
+  ])(
+    '%i transactions and %i budget goals yield %i XP at level %i',
+    (transactions, goals, totalXP, level) => {
+      const earnedXP = transactions * XP_AWARDS.TRANSACTION + goals * XP_AWARDS.BUDGET_MET;
+      expect(earnedXP).toBe(totalXP);
+      expect(calculateLevel(earnedXP).level).toBe(level);
+    }
+  );
 });
