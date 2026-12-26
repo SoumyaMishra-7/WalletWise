@@ -1,38 +1,68 @@
-const multer = require('multer');
+const express = require('express');
+const request = require('supertest');
+const singleUpload = require('./multer');
 
-// Verify multer middleware configuration
-describe('Multer upload middleware', () => {
-  it('multer module is importable', () => {
-    expect(multer).toBeDefined();
+const TWO_MIB = 2 * 1024 * 1024;
+
+describe('Profile image upload size limit', () => {
+  let app;
+  let uploadHandler;
+
+  beforeEach(() => {
+    app = express();
+    // The production middleware normally forwards to the profile controller.
+    // Stub that controller so this test never uploads anything to Cloudinary.
+    uploadHandler = jest.fn((req, res) => {
+      res.status(200).json({ success: true, size: req.file.size });
+    });
+    app.put('/api/v1/auth/profile', singleUpload, uploadHandler);
   });
 
-  it('singleUpload middleware is exported', () => {
-    const singleUpload = require('./multer');
-    expect(typeof singleUpload).toBe('function');
+  function upload(size, contentType = 'image/png', field = 'file') {
+    return request(app).put('/api/v1/auth/profile').attach(
+      field,
+      Buffer.alloc(size),
+      { filename: 'synthetic.png', contentType }
+    );
+  }
+
+  it.each([1024, TWO_MIB - 1, TWO_MIB])('accepts an image of %i bytes', async (size) => {
+    const response = await upload(size).expect(200);
+    expect(response.body).toEqual({ success: true, size });
+    expect(uploadHandler).toHaveBeenCalledTimes(1);
   });
 
-  describe('File size limit simulation', () => {
-    it('2MB limit constant is correct (2 * 1024 * 1024 = 2097152)', () => {
-      const limit = 2 * 1024 * 1024;
-      expect(limit).toBe(2097152);
-    });
+  it.each([TWO_MIB + 1, 5 * 1024 * 1024])(
+    'rejects an oversized image of %i bytes with a structured 400',
+    async (size) => {
+      const response = await upload(size).expect(400).expect('Content-Type', /json/);
+      expect(response.body).toEqual({
+        success: false,
+        message: 'File is too large. Maximum allowed size is 2MB.',
+      });
+      expect(uploadHandler).not.toHaveBeenCalled();
+      // An oversized upload must not crash/hang the route.
+      await upload(1024).expect(200);
+      expect(uploadHandler).toHaveBeenCalledTimes(1);
+    }
+  );
 
-    it('5MB file exceeds 2MB limit', () => {
-      const fileSize = 5 * 1024 * 1024;
-      const limit = 2 * 1024 * 1024;
-      expect(fileSize).toBeGreaterThan(limit);
+  it('rejects non-images before the controller', async () => {
+    const response = await upload(1024, 'text/plain').expect(400).expect('Content-Type', /json/);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Only image files are allowed',
     });
+    expect(uploadHandler).not.toHaveBeenCalled();
+  });
 
-    it('1MB file is within 2MB limit', () => {
-      const fileSize = 1 * 1024 * 1024;
-      const limit = 2 * 1024 * 1024;
-      expect(fileSize).toBeLessThanOrEqual(limit);
+  it('rejects an unexpected upload field with a clean JSON error', async () => {
+    const response = await upload(1024, 'image/png', 'wrong-field')
+      .expect(400).expect('Content-Type', /json/);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Upload error: Unexpected field',
     });
-
-    it('exactly 2MB file is within limit', () => {
-      const fileSize = 2 * 1024 * 1024;
-      const limit = 2 * 1024 * 1024;
-      expect(fileSize).toBeLessThanOrEqual(limit);
-    });
+    expect(uploadHandler).not.toHaveBeenCalled();
   });
 });
