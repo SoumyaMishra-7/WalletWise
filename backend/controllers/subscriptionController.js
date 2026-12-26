@@ -6,7 +6,7 @@ const { escapeRegex } = require('../utils/helpers');
 // Get all active subscriptions
 const getSubscriptions = async (req, res) => {
     try {
-        const subscriptions = await Subscription.find({ userId: req.userId, isActive: true }).sort({ nextDueDate: 1 });
+        const subscriptions = await Subscription.find({ userId: req.userId, isActive: true }).sort({ nextDueDate: 1 }).lean();
         res.json({ success: true, subscriptions });
     } catch (error) {
         console.error('Error fetching subscriptions:', error);
@@ -18,6 +18,13 @@ const getSubscriptions = async (req, res) => {
 const addSubscription = async (req, res) => {
     try {
         const { name, amount, billingCycle, nextDueDate, category, provider } = req.body;
+
+        if (!name || amount == null || !billingCycle || !nextDueDate) {
+            return res.status(400).json({
+                success: false,
+                message: 'name, amount, billingCycle, and nextDueDate are required'
+            });
+        }
 
         const subscription = new Subscription({
             userId: req.userId,
@@ -33,6 +40,13 @@ const addSubscription = async (req, res) => {
         res.status(201).json({ success: true, subscription });
     } catch (error) {
         console.error('Error adding subscription:', error);
+        if (error.name === 'ValidationError') {
+            const messages = Object.values(error.errors).map(e => e.message);
+            return res.status(400).json({ success: false, message: messages.join(', ') });
+        }
+        if (error.name === 'CastError') {
+            return res.status(400).json({ success: false, message: `Invalid value for field: ${error.path}` });
+        }
         res.status(500).json({ success: false, message: 'Server error' });
     }
 };
@@ -75,13 +89,13 @@ const detectSubscriptions = async (req, res) => {
             userId,
             type: 'expense',
             date: { $gte: threeMonthsAgo }
-        }).sort({ date: 1 });
+        }).sort({ date: 1 }).lean();
 
         // 1. Fetch ALL active subscriptions for this user (Batch Query - Fixes N+1)
         const existingSubscriptions = await Subscription.find({
             userId,
             isActive: true
-        });
+        }).lean();
 
         const candidates = [];
         const grouped = {};
